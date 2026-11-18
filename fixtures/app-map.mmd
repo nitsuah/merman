@@ -1,0 +1,26 @@
+flowchart LR
+  subgraph Netlify
+    nitsuah_io[nitsuah-io]; vigil; fire; games[games/arcade]; skyview; darkmoon; kryptos
+  end
+  subgraph Render
+    darkmoon_api[darkmoon backend]; kryptos_api[kryptos backend]
+  end
+  subgraph Vercel
+    farm3j[farm-3j]
+  end
+  subgraph GitHub_Pages[GitHub Pages]
+    motor_pool[motor-pool]; ats_fill[ats-fill]; stash
+  end
+  subgraph Home[Home network]
+    vhs["vhs (home)"]
+  end
+  subgraph Private
+    agent_board[agent-board]; router9[9router]
+  end
+  bb_mcp[bb-mcp]
+  vigil --> nitsuah_io
+  agent_board --> bb_mcp
+  vhs -->|vision LLaVA| motor_pool
+  router9 -.->|vision optional| motor_pool
+  darkmoon --> darkmoon_api
+  kryptos --> kryptos_api

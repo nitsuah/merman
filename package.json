@@ -1,11 +1,14 @@
 {
-  "name": "@figma/my-make-file",
+  "name": "merman",
   "private": true,
   "version": "0.0.1",
   "type": "module",
   "scripts": {
+    "dev": "vite",
     "build": "vite build",
-    "dev": "vite"
+    "build:single": "vite build --mode single",
+    "test": "tsx test-roundtrip.ts",
+    "typecheck": "tsc --noEmit --jsx react-jsx --module esnext --moduleResolution bundler --target es2022 --strict --skipLibCheck --allowImportingTsExtensions --lib es2023,dom,dom.iterable src/main.tsx"
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.0.0",
@@ -69,9 +72,15 @@
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.1.12",
+    "@types/react": "^18.3.31",
+    "@types/react-dom": "^18.3.7",
     "@vitejs/plugin-react": "4.7.0",
+    "html-to-image": "^1.11.13",
     "tailwindcss": "4.1.12",
-    "vite": "6.3.5"
+    "tsx": "^4.23.15",
+    "typescript": "5.6",
+    "vite": "6.3.5",
+    "vite-plugin-singlefile": "^2.3.4"
   },
   "peerDependencies": {
     "react": "18.3.1",
