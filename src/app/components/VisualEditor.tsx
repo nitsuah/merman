@@ -1,67 +1,94 @@
-import {
-  useCallback, useEffect, useRef, useState, useMemo,
-} from 'react';
+import { useCallback, useEffect, useRef, useState, useMemo, useContext } from 'react';
 import {
   ReactFlow, Background, Controls, MiniMap,
-  useNodesState, useEdgesState, addEdge,
+  useNodesState, useEdgesState,
   useReactFlow, ReactFlowProvider, Panel,
-  MarkerType, type Connection, type Edge, type Node,
+  type Connection, type Edge, type Node,
   type NodeTypes, type EdgeTypes, type OnConnect,
   type OnNodesChange, type OnEdgesChange,
   BaseEdge, EdgeLabelRenderer, getBezierPath,
-  type EdgeProps, type NodeChange,
+  type EdgeProps, type NodeChange, ConnectionMode,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {
   MousePointer2, Plus, Copy, ZoomIn, ZoomOut, Maximize2, Trash2, GitBranch,
-  Pencil, Unlink, ArrowLeftRight, Minus, LayoutGrid, CheckSquare, Clipboard,
+  Pencil, Unlink, ArrowLeftRight, LayoutGrid, CheckSquare, Clipboard, Grid3x3,
+  AlignStartVertical, AlignCenterVertical, AlignEndVertical,
+  AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal,
+  AlignHorizontalSpaceAround, AlignVerticalSpaceAround, HelpCircle, Route,
 } from 'lucide-react';
 
 import { EditorContext, type Tool } from './EditorContext';
 import { ContextMenu, type MenuEntry } from './ContextMenu';
 import ServiceNode from './nodes/ServiceNode';
 import SubgraphNode from './nodes/SubgraphNode';
-import { diagramToFlow, flowToDiagram } from '../utils/diagramToFlow';
-import type { ParsedDiagram } from '../utils/parseMermaid';
+import { diagramToFlow, flowToDiagram, edgeVisual, markerFor, NODE_W, NODE_H } from '../utils/diagramToFlow';
+import type { ParsedDiagram, LineStyle, NodeShape } from '../utils/parseMermaid';
 
-// ─── Absolute position helper ────────────────────────────────────────────────
+// ─── Edge kinds ──────────────────────────────────────────────────────────────
 
-function getAbsPos(node: Node, all: Node[]): { x: number; y: number } {
-  if (!node.parentId) return node.position;
-  const parent = all.find(n => n.id === node.parentId);
-  return parent
-    ? { x: getAbsPos(parent, all).x + node.position.x, y: getAbsPos(parent, all).y + node.position.y }
-    : node.position;
+export const EDGE_KINDS: { id: string; label: string; lineStyle: LineStyle; arrowStart: boolean; arrowEnd: boolean }[] = [
+  { id: 'arrow',  label: '-->',  lineStyle: 'solid',  arrowStart: false, arrowEnd: true },
+  { id: 'dotted', label: '-.->', lineStyle: 'dotted', arrowStart: false, arrowEnd: true },
+  { id: 'thick',  label: '==>',  lineStyle: 'thick',  arrowStart: false, arrowEnd: true },
+  { id: 'open',   label: '---',  lineStyle: 'solid',  arrowStart: false, arrowEnd: false },
+  { id: 'bidir',  label: '<-->', lineStyle: 'solid',  arrowStart: true,  arrowEnd: true },
+];
+
+const SHAPE_OPTS: { id: NodeShape; label: string }[] = [
+  { id: 'rect', label: '[ ]' }, { id: 'round', label: '( )' }, { id: 'stadium', label: '([ ])' },
+  { id: 'diamond', label: '{ }' }, { id: 'cylinder', label: '[( )]' }, { id: 'circle', label: '(( ))' },
+  { id: 'hexagon', label: '{{ }}' }, { id: 'subroutine', label: '[[ ]]' },
+];
+
+type EdgeData = { lineStyle: LineStyle; arrowStart: boolean; arrowEnd: boolean; label?: string; manualHandles?: boolean };
+
+function styledEdge(e: Edge, d: EdgeData): Edge {
+  return { ...e, data: { ...e.data, ...d }, style: edgeVisual(d.lineStyle), markerStart: markerFor(d.arrowStart), markerEnd: markerFor(d.arrowEnd) };
 }
+
+// ─── Geometry helpers ────────────────────────────────────────────────────────
+
+function getAbsPos(node: Node, all: Node[], depth = 0): { x: number; y: number } {
+  if (!node.parentId || depth > 50) return node.position;
+  const parent = all.find(n => n.id === node.parentId);
+  if (!parent) return node.position;
+  const p = getAbsPos(parent, all, depth + 1);
+  return { x: p.x + node.position.x, y: p.y + node.position.y };
+}
+const sizeOf = (n: Node) => ({
+  w: Number(n.measured?.width ?? n.width ?? n.style?.width ?? NODE_W),
+  h: Number(n.measured?.height ?? n.height ?? n.style?.height ?? NODE_H),
+});
 
 // ─── Editable edge ───────────────────────────────────────────────────────────
 
 function EditableEdge({
-  id, sourceX, sourceY, targetX, targetY,
-  sourcePosition, targetPosition,
+  id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition,
   label, style, markerStart, markerEnd, selected,
 }: EdgeProps) {
-  const { setEdges } = useReactFlow();
+  const { onEdgeLabelChange, isDark } = useContext(EditorContext);
   const [editing, setEditing] = useState(false);
-  const [draft,   setDraft]   = useState('');
+  const [draft, setDraft] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
-
   const [path, lx, ly] = getBezierPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
-  const commit = () => { setEditing(false); setEdges(es => es.map(e => e.id === id ? { ...e, label: draft } : e)); };
-  useEffect(() => { if (editing) inputRef.current?.focus(); }, [editing]);
+  const commit = () => { setEditing(false); if (draft !== (label ?? '')) onEdgeLabelChange(id, draft.trim()); };
+  useEffect(() => { if (editing) inputRef.current?.select(); }, [editing]);
+  const st = style as React.CSSProperties;
 
   return (
     <>
       <BaseEdge
-        id={id} path={path}
-        style={{ ...(style as React.CSSProperties), strokeWidth: selected ? 2.5 : 1.5 }}
-        markerStart={markerStart as string}
-        markerEnd={markerEnd as string}
+        id={id} path={path} interactionWidth={18}
+        style={{ ...st, stroke: selected ? '#6366f1' : st?.stroke, strokeWidth: Number(st?.strokeWidth ?? 1.5) + (selected ? 1 : 0) }}
+        markerStart={markerStart as string} markerEnd={markerEnd as string}
       />
       <EdgeLabelRenderer>
         <div
           style={{ position: 'absolute', transform: `translate(-50%,-50%) translate(${lx}px,${ly}px)`, pointerEvents: 'all', zIndex: 10 }}
-          className="nodrag nopan"
+          className="nodrag nopan merman-edge-label"
+          data-edge-id={id}
+          onDoubleClick={e => { e.stopPropagation(); setDraft(String(label ?? '')); setEditing(true); }}
         >
           {editing ? (
             <input
@@ -69,15 +96,14 @@ function EditableEdge({
               onChange={e => setDraft(e.target.value)}
               onBlur={commit}
               onKeyDown={e => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') setEditing(false); e.stopPropagation(); }}
-              style={{ border: '1px solid #6366f1', borderRadius: 4, padding: '2px 6px', fontSize: 11, background: '#fff', outline: 'none', minWidth: 80 }}
+              style={{ border: '1px solid #6366f1', borderRadius: 4, padding: '2px 6px', fontSize: 11, background: '#fff', color: '#111', outline: 'none', minWidth: 90 }}
             />
           ) : label ? (
-            <div
-              onDoubleClick={() => { setDraft(String(label)); setEditing(true); }}
-              style={{ background: 'rgba(249,250,251,.92)', border: '1px solid #e5e7eb', borderRadius: 4, padding: '1px 6px', fontSize: 11, color: '#6b7280', cursor: 'text', whiteSpace: 'nowrap' }}
-            >{label as string}</div>
+            <div title="Double-click to edit" style={{ background: isDark ? 'rgba(31,41,55,.95)' : 'rgba(249,250,251,.95)', border: `1px solid ${selected ? '#6366f1' : isDark ? '#374151' : '#e5e7eb'}`, borderRadius: 4, padding: '1px 6px', fontSize: 11, color: isDark ? '#d1d5db' : '#4b5563', cursor: 'text', whiteSpace: 'nowrap' }}>
+              {label as string}
+            </div>
           ) : (
-            <div onDoubleClick={() => { setDraft(''); setEditing(true); }} style={{ width: 24, height: 14, cursor: 'text' }} />
+            <div title="Double-click to add a label" style={{ width: 26, height: 16, cursor: 'text', borderRadius: 4, border: selected ? '1px dashed #6366f1' : 'none' }} />
           )}
         </div>
       </EdgeLabelRenderer>
@@ -85,23 +111,21 @@ function EditableEdge({
   );
 }
 
-// ─── Type maps ───────────────────────────────────────────────────────────────
-
 const NODE_TYPES: NodeTypes = { serviceNode: ServiceNode as never, subgraphNode: SubgraphNode as never };
 const EDGE_TYPES: EdgeTypes = { editableEdge: EditableEdge as never };
 
-// ─── Toolbar button ───────────────────────────────────────────────────────────
+// ─── Toolbar button ──────────────────────────────────────────────────────────
 
-function ToolBtn({ active, onClick, title, children, isDark }: {
-  active?: boolean; onClick: () => void; title: string; isDark: boolean; children: React.ReactNode;
+function ToolBtn({ active, onClick, title, children, isDark, testId }: {
+  active?: boolean; onClick: () => void; title: string; isDark: boolean; children: React.ReactNode; testId?: string;
 }) {
   const [hov, setHov] = useState(false);
   return (
-    <button title={title} onClick={onClick}
+    <button title={title} aria-label={title} onClick={onClick} data-testid={testId}
       onMouseEnter={() => setHov(true)} onMouseLeave={() => setHov(false)}
       style={{
         display: 'flex', alignItems: 'center', justifyContent: 'center',
-        width: 32, height: 32, borderRadius: 6, border: 'none', flexShrink: 0,
+        width: 30, height: 30, borderRadius: 6, border: 'none', flexShrink: 0,
         background: active ? '#6366f1' : hov ? (isDark ? '#374151' : '#f3f4f6') : 'transparent',
         color: active ? '#fff' : isDark ? '#d1d5db' : '#374151',
         cursor: 'pointer', transition: 'background .1s, color .1s',
@@ -109,44 +133,59 @@ function ToolBtn({ active, onClick, title, children, isDark }: {
     >{children}</button>
   );
 }
+const Sep = (isDark: boolean) => <div style={{ width: 1, height: 20, background: isDark ? '#374151' : '#e5e7eb', margin: '0 2px', flexShrink: 0 }} />;
 
-const Sep = (isDark: boolean) => (
-  <div style={{ width: 1, height: 20, background: isDark ? '#374151' : '#e5e7eb', margin: '0 2px', flexShrink: 0 }} />
-);
+const SHORTCUTS: [string, string][] = [
+  ['Drag from a node edge', 'Connect (snaps to nearest handle)'],
+  ['Drag an edge end', 'Reconnect to another node/handle'],
+  ['Double-click node / edge label', 'Edit label (\\n = line break)'],
+  ['R', 'Reverse selected edge(s)'],
+  ['T', 'Cycle arrow type on selected edge(s)'],
+  ['Del / Backspace', 'Delete selection'],
+  ['Shift + drag', 'Box-select'],
+  ['Ctrl/⌘ + click', 'Add to selection'],
+  ['Ctrl/⌘ + A', 'Select all'],
+  ['Ctrl/⌘ + C / V', 'Copy / paste'],
+  ['Ctrl/⌘ + Z', 'Undo'],
+  ['Ctrl/⌘ + Shift + Z / Ctrl + Y', 'Redo'],
+  ['G', 'Toggle snap to grid'],
+  ['F', 'Fit view'],
+  ['?', 'Toggle this help'],
+  ['Right-click', 'Context menu (shapes, styles, arrow types)'],
+];
 
-// ─── UID ─────────────────────────────────────────────────────────────────────
+// ─── Context menu state ──────────────────────────────────────────────────────
 
-let _c = 3000;
-const uid = () => `n${_c++}`;
-
-// ─── Context menu state ───────────────────────────────────────────────────────
-
-interface CMState {
-  type: 'node' | 'edge' | 'pane';
-  x: number; y: number;
-  canvasX?: number; canvasY?: number; // for pane clicks (diagram coords)
-  targetId?: string;
-}
+interface CMState { type: 'node' | 'edge' | 'pane'; x: number; y: number; canvasX?: number; canvasY?: number; targetId?: string }
 
 // ─── Inner editor ────────────────────────────────────────────────────────────
 
-interface Props { diagram: ParsedDiagram; isDark: boolean; onChange: (d: ParsedDiagram) => void; }
+interface Props { diagram: ParsedDiagram; isDark: boolean; onChange: (d: ParsedDiagram) => void }
+
+const diagramKey = (d: ParsedDiagram) =>
+  JSON.stringify({ n: d.nodes, s: d.subgraphs, e: d.edges, l: d.layout, c: d.classDefs, st: d.styles, d: d.direction });
 
 function VisualEditorInner({ diagram, isDark, onChange }: Props) {
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
-  const [tool, setTool]   = useState<Tool>('select');
-  const [cm,   setCm]     = useState<CMState | null>(null);
+  const [tool, setTool] = useState<Tool>('select');
+  const [cm, setCm] = useState<CMState | null>(null);
+  const [snap, setSnap] = useState(false);
+  const [help, setHelp] = useState(false);
   const rf = useReactFlow();
 
-  const posMap  = useRef(new Map<string, { x: number; y: number }>());
-  const sizeMap = useRef(new Map<string, { width: number; height: number }>());
   const diagramRef = useRef(diagram);
   diagramRef.current = diagram;
   const clipboard = useRef<{ nodes: Node[]; edges: Edge[] }>({ nodes: [], edges: [] });
-  const lastKey   = useRef('');
+  const lastKey = useRef('');
 
-  // ── CSS cursor overrides ──────────────────────────────────────────────────
+  const uid = useCallback((prefix = 'node') => {
+    const used = new Set(rf.getNodes().map(n => n.id).concat(rf.getEdges().map(e => e.id)));
+    let k = 1; while (used.has(`${prefix}${k}`)) k++;
+    return `${prefix}${k}`;
+  }, [rf]);
+
+  // ── Cursor CSS ────────────────────────────────────────────────────────────
   useEffect(() => {
     const el = document.createElement('style');
     el.id = 'rf-cursors';
@@ -156,500 +195,468 @@ function VisualEditorInner({ diagram, isDark, onChange }: Props) {
   useEffect(() => {
     const el = document.getElementById('rf-cursors') as HTMLStyleElement | null;
     if (!el) return;
+    const common = `.rf-wrap .react-flow__handle.connectingto,.rf-wrap .react-flow__handle.valid{background:#22c55e!important;opacity:1!important;transform:translate(-50%,-50%) scale(1.6)!important}
+.rf-wrap .react-flow__handle-top.connectingto,.rf-wrap .react-flow__handle-top.valid{transform:translate(-50%,-50%) scale(1.6)!important}
+.rf-wrap .react-flow__edgeupdater{cursor:move;}
+.rf-wrap .react-flow__edge.selected .react-flow__edgeupdater{fill:#6366f1;fill-opacity:.35;stroke:#6366f1;}
+.rf-wrap .react-flow__connection-path{stroke:#6366f1;stroke-width:2;stroke-dasharray:5 4}`;
     if (tool === 'addNode') {
-      el.textContent = `.rf-wrap .react-flow__pane{cursor:crosshair!important}.rf-wrap .react-flow__node{cursor:default!important}.rf-wrap .react-flow__handle{cursor:default!important}`;
+      el.textContent = common + `.rf-wrap .react-flow__pane{cursor:crosshair!important}.rf-wrap .react-flow__node{cursor:default!important}`;
     } else if (tool === 'clone') {
-      el.textContent = `.rf-wrap .react-flow__pane{cursor:default!important}.rf-wrap .react-flow__node{cursor:copy!important}`;
+      el.textContent = common + `.rf-wrap .react-flow__pane{cursor:default!important}.rf-wrap .react-flow__node{cursor:copy!important}`;
     } else {
-      el.textContent = `.rf-wrap .react-flow__node{cursor:grab!important}.rf-wrap .react-flow__node.dragging,.rf-wrap .react-flow__node:active{cursor:grabbing!important}.rf-wrap .react-flow__pane{cursor:grab!important}.rf-wrap .react-flow__pane:active{cursor:grabbing!important}.rf-wrap .react-flow__handle{cursor:crosshair!important}`;
+      el.textContent = common + `.rf-wrap .react-flow__node{cursor:grab}.rf-wrap .react-flow__node.dragging{cursor:grabbing}.rf-wrap .react-flow__handle{cursor:crosshair!important}`;
     }
   }, [tool]);
 
   // ── Sync from diagram prop ────────────────────────────────────────────────
   useEffect(() => {
-    const key = JSON.stringify({ n: diagram.nodes, s: diagram.subgraphs, e: diagram.edges });
+    const key = diagramKey(diagram);
     if (key === lastKey.current) return;
     lastKey.current = key;
-    const { nodes: rfN, edges: rfE } = diagramToFlow(diagram, posMap.current, sizeMap.current);
+    const { nodes: rfN, edges: rfE } = diagramToFlow(diagram);
     setNodes(rfN);
-    setEdges(rfE.map(e => ({ ...e, type: 'editableEdge' })));
+    setEdges(rfE);
   }, [diagram, setNodes, setEdges]);
+
+  // Refit when the layout is regenerated (e.g. direction toggle)
+  const prevDir = useRef(diagram.direction);
+  useEffect(() => {
+    if (prevDir.current !== diagram.direction) {
+      prevDir.current = diagram.direction;
+      setTimeout(() => rf.fitView({ duration: 300, padding: 0.12 }), 50);
+    }
+  }, [diagram.direction, rf]);
 
   // ── Push changes up ───────────────────────────────────────────────────────
   const pushChange = useCallback((ns: Node[], es: Edge[]) => {
     const d = flowToDiagram(ns, es, diagramRef.current);
-    const key = JSON.stringify({ n: d.nodes, s: d.subgraphs, e: d.edges });
+    const key = diagramKey(d);
     if (key === lastKey.current) return;
     lastKey.current = key;
     onChange(d);
   }, [onChange]);
 
-  // ── Drag stop: save position + re-parent ─────────────────────────────────
-  const handleNodeDragStop = useCallback((_: unknown, node: Node) => {
-    const all = rf.getNodes();
-    const abs = getAbsPos(node, all);
-    const groups = all
-      .filter(n => n.type === 'subgraphNode' && n.id !== node.id)
-      .map(g => ({ g, p: getAbsPos(g, all), w: Number(g.style?.width ?? 200), h: Number(g.style?.height ?? 150) }))
-      .filter(({ p, w, h }) => {
-        const cx = abs.x + 60, cy = abs.y + 28;
-        return cx > p.x && cy > p.y && cx < p.x + w && cy < p.y + h;
-      })
-      .sort((a, b) => a.w * a.h - b.w * b.h);
+  /** Apply new nodes/edges to the canvas and serialize. */
+  const commit = useCallback((ns: Node[], es: Edge[]) => {
+    setNodes(ns); setEdges(es); pushChange(ns, es);
+  }, [pushChange, setEdges, setNodes]);
 
-    const newParentId = groups[0]?.g.id;
-    if (newParentId !== node.parentId) {
-      setNodes(ns => ns.map(n => {
-        if (n.id !== node.id) return n;
-        let pos = abs;
-        if (newParentId) {
-          const pp = getAbsPos(groups[0].g, ns);
-          pos = { x: abs.x - pp.x, y: abs.y - pp.y };
-        }
-        posMap.current.set(n.id, pos);
-        return { ...n, parentId: newParentId, position: pos, extent: newParentId ? 'parent' : undefined };
-      }));
-    } else {
-      posMap.current.set(node.id, node.position);
+  const mapEdges = useCallback((fn: (e: Edge) => Edge) => {
+    commit(rf.getNodes(), rf.getEdges().map(fn));
+  }, [commit, rf]);
+
+  // ── Drag stop: re-parent service nodes, persist positions ────────────────
+  const handleNodeDragStop = useCallback((_: unknown, _node: Node, dragged: Node[]) => {
+    let all = rf.getNodes();
+    for (const node of dragged ?? [_node]) {
+      if (node.type !== 'serviceNode') continue;
+      const cur = all.find(n => n.id === node.id)!;
+      const abs = getAbsPos(cur, all);
+      const { w, h } = sizeOf(cur);
+      const cx = abs.x + w / 2, cy = abs.y + h / 2;
+      const groups = all
+        .filter(n => n.type === 'subgraphNode')
+        .map(g => ({ g, p: getAbsPos(g, all), ...sizeOf(g) }))
+        .filter(({ p, w: gw, h: gh }) => cx > p.x && cy > p.y && cx < p.x + gw && cy < p.y + gh)
+        .sort((a, b) => a.w * a.h - b.w * b.h);
+      const newParentId = groups[0]?.g.id;
+      if (newParentId !== cur.parentId) {
+        const pp = newParentId ? groups[0].p : { x: 0, y: 0 };
+        all = all.map(n => n.id === cur.id
+          ? { ...n, parentId: newParentId, position: { x: abs.x - pp.x, y: abs.y - pp.y } }
+          : n);
+        // React Flow requires parents before children
+        const subs = all.filter(n => n.type === 'subgraphNode');
+        const rest = all.filter(n => n.type !== 'subgraphNode');
+        all = [...subs, ...rest];
+      }
     }
-  }, [rf, setNodes]);
+    const ids = new Set((dragged ?? [_node]).map(n => n.id));
+    all = all.map(n => ids.has(n.id) ? { ...n, position: { x: Math.round(n.position.x), y: Math.round(n.position.y) } } : n);
+    commit(all, rf.getEdges());
+  }, [rf, commit]);
 
-  // ── Label change ──────────────────────────────────────────────────────────
+  // ── Labels ────────────────────────────────────────────────────────────────
   const handleLabelChange = useCallback((id: string, label: string) => {
-    setNodes(ns => { const u = ns.map(n => n.id === id ? { ...n, data: { ...n.data, label } } : n); pushChange(u, edges); return u; });
-  }, [edges, pushChange, setNodes]);
+    commit(rf.getNodes().map(n => n.id === id ? { ...n, data: { ...n.data, label } } : n), rf.getEdges());
+  }, [commit, rf]);
+
+  const handleEdgeLabelChange = useCallback((id: string, label: string) => {
+    mapEdges(e => e.id === id ? { ...e, label: label || undefined, data: { ...e.data, label: label || undefined } } : e);
+  }, [mapEdges]);
 
   // ── Clone ─────────────────────────────────────────────────────────────────
   const handleCloneNode = useCallback((id: string) => {
-    const src = nodes.find(n => n.id === id); if (!src) return;
-    const newId = uid();
-    const pos = { x: src.position.x + 40, y: src.position.y + 40 };
-    posMap.current.set(newId, pos);
-    const clone: Node = { ...src, id: newId, position: pos, selected: false, data: { ...src.data } };
-    const u = [...nodes, clone];
-    setNodes(u); pushChange(u, edges);
-  }, [nodes, edges, pushChange, setNodes]);
+    const ns = rf.getNodes();
+    const src = ns.find(n => n.id === id); if (!src) return;
+    const newId = uid(src.type === 'subgraphNode' ? 'group' : 'node');
+    const clone: Node = { ...src, id: newId, position: { x: src.position.x + 40, y: src.position.y + 40 }, selected: false, data: { ...src.data } };
+    commit([...ns, clone], rf.getEdges());
+  }, [rf, uid, commit]);
 
-  // ── Connect (with bidir merge) ────────────────────────────────────────────
+  // ── Connect / reconnect ───────────────────────────────────────────────────
   const handleConnect: OnConnect = useCallback((conn: Connection) => {
-    const rev = edges.find(e => e.source === conn.target && e.target === conn.source);
-    if (rev) {
-      setEdges(es => {
-        const u = es.map(e => e.id === rev.id
-          ? { ...e,
-              markerStart: { type: MarkerType.ArrowClosed, color: '#6b7280', width: 14, height: 14 },
-              markerEnd:   { type: MarkerType.ArrowClosed, color: '#6b7280', width: 14, height: 14 },
-            }
-          : e);
-        pushChange(nodes, u); return u;
-      });
-      return;
-    }
-    const newEdge: Edge = {
-      ...(conn as Partial<Edge>), id: uid(), type: 'editableEdge',
-      markerEnd: { type: MarkerType.ArrowClosed, color: '#6b7280', width: 14, height: 14 },
-      style: { stroke: isDark ? '#6b7280' : '#9ca3af', strokeWidth: 1.5 },
-    } as Edge;
-    setEdges(es => { const u = addEdge(newEdge, es); pushChange(nodes, u); return u; });
-  }, [edges, nodes, isDark, pushChange, setEdges]);
+    if (!conn.source || !conn.target || conn.source === conn.target) return;
+    const k = EDGE_KINDS[0];
+    const e = styledEdge({
+      id: uid('e'), type: 'editableEdge', source: conn.source, target: conn.target,
+      sourceHandle: conn.sourceHandle, targetHandle: conn.targetHandle, reconnectable: true,
+    } as Edge, { lineStyle: k.lineStyle, arrowStart: k.arrowStart, arrowEnd: k.arrowEnd, manualHandles: true });
+    commit(rf.getNodes(), [...rf.getEdges(), e]);
+  }, [rf, uid, commit]);
+
+  const handleReconnect = useCallback((oldEdge: Edge, conn: Connection) => {
+    if (!conn.source || !conn.target) return;
+    mapEdges(e => e.id === oldEdge.id
+      ? { ...e, source: conn.source, target: conn.target, sourceHandle: conn.sourceHandle, targetHandle: conn.targetHandle, data: { ...e.data, manualHandles: true } }
+      : e);
+  }, [mapEdges]);
+
+  // ── Edge ops ──────────────────────────────────────────────────────────────
+  const reverseEdges = useCallback((ids: string[]) => {
+    if (!ids.length) return;
+    const set = new Set(ids);
+    mapEdges(e => {
+      if (!set.has(e.id)) return e;
+      const d = e.data as EdgeData;
+      return styledEdge({ ...e, source: e.target, target: e.source, sourceHandle: e.targetHandle, targetHandle: e.sourceHandle }, d);
+    });
+  }, [mapEdges]);
+
+  const setEdgeKind = useCallback((ids: string[], kindId: string | 'cycle') => {
+    const set = new Set(ids);
+    mapEdges(e => {
+      if (!set.has(e.id)) return e;
+      const d = e.data as EdgeData;
+      let k = EDGE_KINDS.find(x => x.id === kindId);
+      if (kindId === 'cycle') {
+        const cur = EDGE_KINDS.findIndex(x => x.lineStyle === d.lineStyle && x.arrowStart === d.arrowStart && x.arrowEnd === d.arrowEnd);
+        k = EDGE_KINDS[(cur + 1) % EDGE_KINDS.length];
+      }
+      if (!k) return e;
+      return styledEdge(e, { ...d, lineStyle: k.lineStyle, arrowStart: k.arrowStart, arrowEnd: k.arrowEnd });
+    });
+  }, [mapEdges]);
+
+  const autoRoute = useCallback((ids: string[]) => {
+    const set = new Set(ids);
+    mapEdges(e => set.has(e.id) ? { ...e, sourceHandle: null, targetHandle: null, data: { ...e.data, manualHandles: false } } : e);
+  }, [mapEdges]);
 
   // ── Delete ────────────────────────────────────────────────────────────────
+  const removeNodes = useCallback((ids: Set<string>, extraEdgeIds = new Set<string>()) => {
+    // also remove children of deleted groups
+    const all = rf.getNodes();
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const n of all) if (n.parentId && ids.has(n.parentId) && !ids.has(n.id)) { ids.add(n.id); grew = true; }
+    }
+    const kept = all.filter(n => !ids.has(n.id));
+    const es = rf.getEdges().filter(e => !extraEdgeIds.has(e.id) && !ids.has(e.source) && !ids.has(e.target));
+    commit(kept, es);
+  }, [rf, commit]);
+
   const deleteSelected = useCallback(() => {
-    setNodes(ns => {
-      const kept = ns.filter(n => !n.selected);
-      const ids  = new Set(kept.map(n => n.id));
-      setEdges(es => { const ke = es.filter(e => !e.selected && ids.has(e.source) && ids.has(e.target)); pushChange(kept, ke); return ke; });
-      return kept;
-    });
-  }, [pushChange, setEdges, setNodes]);
+    removeNodes(new Set(rf.getNodes().filter(n => n.selected).map(n => n.id)), new Set(rf.getEdges().filter(e => e.selected).map(e => e.id)));
+  }, [rf, removeNodes]);
 
-  // ── Delete specific node ───────────────────────────────────────────────────
-  const deleteNode = useCallback((id: string) => {
-    setNodes(ns => {
-      const kept = ns.filter(n => n.id !== id);
-      const ids  = new Set(kept.map(n => n.id));
-      setEdges(es => { const ke = es.filter(e => ids.has(e.source) && ids.has(e.target)); pushChange(kept, ke); return ke; });
-      return kept;
-    });
-  }, [pushChange, setEdges, setNodes]);
-
-  // ── Delete specific edge ───────────────────────────────────────────────────
-  const deleteEdge = useCallback((id: string) => {
-    setEdges(es => { const u = es.filter(e => e.id !== id); pushChange(nodes, u); return u; });
-  }, [nodes, pushChange, setEdges]);
-
-  // ── Disconnect all edges from a node ─────────────────────────────────────
   const disconnectNode = useCallback((id: string) => {
-    setEdges(es => { const u = es.filter(e => e.source !== id && e.target !== id); pushChange(nodes, u); return u; });
-  }, [nodes, pushChange, setEdges]);
+    commit(rf.getNodes(), rf.getEdges().filter(e => e.source !== id && e.target !== id));
+  }, [rf, commit]);
 
-  // ── Toggle edge bidirectional ─────────────────────────────────────────────
-  const toggleBidir = useCallback((id: string) => {
-    setEdges(es => {
-      const u = es.map(e => {
-        if (e.id !== id) return e;
-        const hasBoth = !!e.markerStart;
-        return hasBoth
-          ? { ...e, markerStart: undefined }
-          : { ...e, markerStart: { type: MarkerType.ArrowClosed, color: '#6b7280', width: 14, height: 14 } };
-      });
-      pushChange(nodes, u); return u;
-    });
-  }, [nodes, pushChange, setEdges]);
-
-  // ── Toggle edge dashed ────────────────────────────────────────────────────
-  const toggleDashed = useCallback((id: string) => {
-    setEdges(es => {
-      const u = es.map(e => {
-        if (e.id !== id) return e;
-        const style = (e.style ?? {}) as React.CSSProperties;
-        const isDashed = !!style.strokeDasharray;
-        return { ...e, style: { ...style, strokeDasharray: isDashed ? undefined : '6 4' } };
-      });
-      pushChange(nodes, u); return u;
-    });
-  }, [nodes, pushChange, setEdges]);
-
-  // ── Apply class to node ───────────────────────────────────────────────────
+  // ── Classes & shapes ──────────────────────────────────────────────────────
   const applyClass = useCallback((nodeId: string, className: string) => {
-    setNodes(ns => {
-      const u = ns.map(n => {
-        if (n.id !== nodeId) return n;
-        const current = (n.data.classNames as string[]) ?? [];
-        // toggle if already set, otherwise replace
-        const classDefs = diagramRef.current.classDefs;
-        const styles = className
-          ? (() => {
-              const def = classDefs.find(d => d.name === className);
-              if (!def) return {};
-              const css: Record<string, string> = {};
-              def.rawStyles.split(/,(?![^(]*\))/).forEach(p => {
-                const [k, v] = p.trim().split(':');
-                if (!k || !v) return;
-                const key = k.trim(), val = v.trim();
-                if (key === 'fill') css.backgroundColor = val;
-                else if (key === 'stroke') css.borderColor = val;
-                else if (key === 'stroke-width') css.borderWidth = val;
-                else if (key === 'color') css.color = val;
-                else if (key === 'stroke-dasharray') css.borderStyle = 'dashed';
-              });
-              return css;
-            })()
-          : {};
-        const newClasses = current.includes(className)
-          ? current.filter(c => c !== className)
-          : [className];
-        return { ...n, data: { ...n.data, classNames: newClasses, styles } };
-      });
-      pushChange(u, edges);
-      return u;
-    });
-  }, [edges, pushChange, setNodes]);
+    const defs = diagramRef.current.classDefs;
+    commit(rf.getNodes().map(n => {
+      if (n.id !== nodeId) return n;
+      const current = (n.data.classNames as string[]) ?? [];
+      const classNames = !className ? [] : current.includes(className) ? current.filter(c => c !== className) : [className];
+      const styles: Record<string, string> = {};
+      for (const c of classNames) {
+        const def = defs.find(d => d.name === c);
+        def?.rawStyles.split(/,(?![^(]*\))/).forEach(p => {
+          const i = p.indexOf(':'); if (i < 0) return;
+          const key = p.slice(0, i).trim(), val = p.slice(i + 1).trim();
+          if (key === 'fill') styles.backgroundColor = val;
+          else if (key === 'stroke') styles.borderColor = val;
+          else if (key === 'stroke-width') styles.borderWidth = val;
+          else if (key === 'color') styles.color = val;
+          else if (key === 'stroke-dasharray') styles.borderStyle = 'dashed';
+        });
+      }
+      return { ...n, data: { ...n.data, classNames, styles } };
+    }), rf.getEdges());
+  }, [rf, commit]);
 
-  // ── Add node ──────────────────────────────────────────────────────────────
+  const applyShape = useCallback((nodeId: string, shape: string) => {
+    commit(rf.getNodes().map(n => n.id === nodeId ? { ...n, data: { ...n.data, shape } } : n), rf.getEdges());
+  }, [rf, commit]);
+
+  // ── Add ───────────────────────────────────────────────────────────────────
   const addNodeAt = useCallback((cx: number, cy: number) => {
-    const newId = uid();
-    const pos = { x: cx, y: cy };
-    posMap.current.set(newId, pos);
-    const n: Node = {
-      id: newId, type: 'serviceNode', position: pos,
-      data: { label: 'New Node', classNames: [], styles: {} },
-    };
-    setNodes(ns => { const u = [...ns, n]; pushChange(u, edges); return u; });
-  }, [edges, pushChange, setNodes]);
+    const n: Node = { id: uid('node'), type: 'serviceNode', position: { x: cx, y: cy }, data: { label: 'New Node', shape: 'rect', classNames: [], styles: {} } };
+    commit([...rf.getNodes(), n], rf.getEdges());
+  }, [rf, uid, commit]);
 
-  // ── Add subgraph ──────────────────────────────────────────────────────────
   const addSubgraphAt = useCallback((cx: number, cy: number) => {
-    const newId = uid();
-    const pos = { x: cx, y: cy };
-    posMap.current.set(newId, pos);
-    sizeMap.current.set(newId, { width: 200, height: 150 });
     const n: Node = {
-      id: newId, type: 'subgraphNode', position: pos,
-      style: { width: 200, height: 150 }, zIndex: -1,
-      data: { label: 'New Section', classNames: [], styles: {}, direction: 'TB' },
+      id: uid('group'), type: 'subgraphNode', position: { x: cx, y: cy },
+      style: { width: 240, height: 160 }, width: 240, height: 160, zIndex: -1,
+      data: { label: 'New Section', classNames: [], styles: {} },
     };
-    setNodes(ns => { const u = [...ns, n]; pushChange(u, edges); return u; });
-  }, [edges, pushChange, setNodes]);
+    const ns = rf.getNodes();
+    commit([...ns.filter(x => x.type === 'subgraphNode'), n, ...ns.filter(x => x.type !== 'subgraphNode')], rf.getEdges());
+  }, [rf, uid, commit]);
+
+  // ── Align / distribute (absolute coords) ──────────────────────────────────
+  const selectedNodes = nodes.filter(n => n.selected);
+  const align = useCallback((mode: 'left' | 'hcenter' | 'right' | 'top' | 'vcenter' | 'bottom' | 'hdist' | 'vdist') => {
+    const all = rf.getNodes();
+    const sel = all.filter(n => n.selected);
+    if (sel.length < 2) return;
+    const info = sel.map(n => ({ n, abs: getAbsPos(n, all), ...sizeOf(n) }));
+    const minX = Math.min(...info.map(i => i.abs.x)), maxX = Math.max(...info.map(i => i.abs.x + i.w));
+    const minY = Math.min(...info.map(i => i.abs.y)), maxY = Math.max(...info.map(i => i.abs.y + i.h));
+    const target = new Map<string, { x: number; y: number }>();
+    if (mode === 'hdist' || mode === 'vdist') {
+      const horiz = mode === 'hdist';
+      const sorted = [...info].sort((a, b) => horiz ? a.abs.x - b.abs.x : a.abs.y - b.abs.y);
+      const total = sorted.reduce((s, i) => s + (horiz ? i.w : i.h), 0);
+      const gap = ((horiz ? maxX - minX : maxY - minY) - total) / (sorted.length - 1);
+      let cur = horiz ? minX : minY;
+      for (const i of sorted) {
+        target.set(i.n.id, horiz ? { x: cur, y: i.abs.y } : { x: i.abs.x, y: cur });
+        cur += (horiz ? i.w : i.h) + gap;
+      }
+    } else {
+      for (const i of info) {
+        let { x, y } = i.abs;
+        if (mode === 'left') x = minX;
+        if (mode === 'right') x = maxX - i.w;
+        if (mode === 'hcenter') x = (minX + maxX) / 2 - i.w / 2;
+        if (mode === 'top') y = minY;
+        if (mode === 'bottom') y = maxY - i.h;
+        if (mode === 'vcenter') y = (minY + maxY) / 2 - i.h / 2;
+        target.set(i.n.id, { x, y });
+      }
+    }
+    commit(all.map(n => {
+      const t = target.get(n.id);
+      if (!t) return n;
+      const parent = n.parentId ? all.find(p => p.id === n.parentId) : undefined;
+      const pp = parent ? getAbsPos(parent, all) : { x: 0, y: 0 };
+      return { ...n, position: { x: Math.round(t.x - pp.x), y: Math.round(t.y - pp.y) } };
+    }), rf.getEdges());
+  }, [rf, commit]);
+
+  // ── Paste ─────────────────────────────────────────────────────────────────
+  const paste = useCallback((at?: { x: number; y: number }) => {
+    const { nodes: cn, edges: ce } = clipboard.current;
+    if (!cn.length) return;
+    const ns = rf.getNodes();
+    const used = new Set(ns.map(n => n.id).concat(rf.getEdges().map(e => e.id)));
+    const fresh = (p: string) => { let k = 1; while (used.has(`${p}${k}`)) k++; used.add(`${p}${k}`); return `${p}${k}`; };
+    const idMap = new Map<string, string>();
+    const pasted = cn.map(n => {
+      const nid = fresh(n.type === 'subgraphNode' ? 'group' : 'node'); idMap.set(n.id, nid);
+      const pos = at ? { x: at.x + (n.position.x - cn[0].position.x), y: at.y + (n.position.y - cn[0].position.y) } : { x: n.position.x + 40, y: n.position.y + 40 };
+      const keepParent = n.parentId && idMap.has(n.parentId) ? idMap.get(n.parentId) : at ? undefined : n.parentId;
+      return { ...n, id: nid, position: pos, parentId: keepParent, selected: true, data: { ...n.data } };
+    });
+    const pe = ce.filter(e => idMap.has(e.source) && idMap.has(e.target))
+      .map(e => ({ ...e, id: fresh('e'), source: idMap.get(e.source)!, target: idMap.get(e.target)!, selected: false }));
+    const merged = [...ns.map(n => ({ ...n, selected: false })), ...pasted];
+    commit([...merged.filter(n => n.type === 'subgraphNode'), ...merged.filter(n => n.type !== 'subgraphNode')],
+      [...rf.getEdges().map(e => ({ ...e, selected: false })), ...pe]);
+  }, [rf, commit]);
 
   // ── Keyboard shortcuts ────────────────────────────────────────────────────
   useEffect(() => {
     const h = (ev: KeyboardEvent) => {
       const t = ev.target as HTMLElement;
-      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA') return;
-      if (ev.key === 'Escape') { setCm(null); setTool('select'); }
-      if (ev.key === 'Delete' || ev.key === 'Backspace') deleteSelected();
-      if ((ev.metaKey || ev.ctrlKey) && ev.key === 'c') {
-        clipboard.current = { nodes: nodes.filter(n => n.selected), edges: edges.filter(e => e.selected) };
+      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable) return;
+      const mod = ev.metaKey || ev.ctrlKey;
+      const selEdges = rf.getEdges().filter(e => e.selected).map(e => e.id);
+      if (ev.key === 'Escape') { setCm(null); setTool('select'); setHelp(false); }
+      else if (ev.key === 'Delete' || ev.key === 'Backspace') { ev.preventDefault(); deleteSelected(); }
+      else if (mod && ev.key.toLowerCase() === 'c') {
+        const ns = rf.getNodes();
+        clipboard.current = { nodes: ns.filter(n => n.selected), edges: rf.getEdges().filter(e => {
+          const sel = new Set(ns.filter(n => n.selected).map(n => n.id));
+          return sel.has(e.source) && sel.has(e.target);
+        }) };
       }
-      if ((ev.metaKey || ev.ctrlKey) && ev.key === 'v') {
-        const { nodes: cn, edges: ce } = clipboard.current;
-        if (!cn.length) return;
-        const idMap = new Map<string, string>();
-        const pasted = cn.map(n => {
-          const nid = uid(); idMap.set(n.id, nid);
-          const pos = { x: n.position.x + 40, y: n.position.y + 40 };
-          posMap.current.set(nid, pos);
-          return { ...n, id: nid, position: pos, selected: true, data: { ...n.data } };
-        });
-        const pe = ce.filter(e => idMap.has(e.source) && idMap.has(e.target))
-          .map(e => ({ ...e, id: uid(), source: idMap.get(e.source)!, target: idMap.get(e.target)! }));
-        setNodes(ns => {
-          const m = [...ns.map(n => ({ ...n, selected: false })), ...pasted];
-          setEdges(es => { const m2 = [...es.map(e => ({ ...e, selected: false })), ...pe]; pushChange(m, m2); return m2; });
-          return m;
-        });
+      else if (mod && ev.key.toLowerCase() === 'v') { ev.preventDefault(); paste(); }
+      else if (mod && ev.key.toLowerCase() === 'a') {
+        ev.preventDefault();
+        setNodes(ns => ns.map(n => ({ ...n, selected: true })));
       }
+      else if (mod) return; // leave Ctrl+Z etc. to App
+      else if (ev.key === 'r' || ev.key === 'R') reverseEdges(selEdges);
+      else if (ev.key === 't' || ev.key === 'T') { if (selEdges.length) setEdgeKind(selEdges, 'cycle'); }
+      else if (ev.key === 'g' || ev.key === 'G') setSnap(s => !s);
+      else if (ev.key === 'f' || ev.key === 'F') rf.fitView({ duration: 300, padding: 0.12 });
+      else if (ev.key === '?') setHelp(h => !h);
     };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
-  }, [nodes, edges, deleteSelected, pushChange, setEdges, setNodes]);
+  }, [rf, deleteSelected, paste, reverseEdges, setEdgeKind, setNodes]);
 
-  // ── Pane click: add node OR close CM ─────────────────────────────────────
+  // ── Pane click: add node / close menu ─────────────────────────────────────
   const handlePaneClick = useCallback((ev: React.MouseEvent) => {
     setCm(null);
     if (tool !== 'addNode') return;
-    const bounds = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-    const zoom = rf.getZoom(); const { x: vpX, y: vpY } = rf.getViewport();
-    addNodeAt(
-      (ev.clientX - bounds.left - vpX) / zoom,
-      (ev.clientY - bounds.top  - vpY) / zoom,
-    );
+    const p = rf.screenToFlowPosition({ x: ev.clientX, y: ev.clientY });
+    addNodeAt(p.x - NODE_W / 2, p.y - 20);
   }, [tool, rf, addNodeAt]);
 
-  // ── Context menu handlers ─────────────────────────────────────────────────
+  // ── Context menus ─────────────────────────────────────────────────────────
   const handleNodeCtx = useCallback((ev: React.MouseEvent, node: Node) => {
     ev.preventDefault(); ev.stopPropagation();
     setCm({ type: 'node', x: ev.clientX, y: ev.clientY, targetId: node.id });
   }, []);
-
   const handleEdgeCtx = useCallback((ev: React.MouseEvent, edge: Edge) => {
     ev.preventDefault(); ev.stopPropagation();
     setCm({ type: 'edge', x: ev.clientX, y: ev.clientY, targetId: edge.id });
   }, []);
-
-  const handlePaneCtx = useCallback((ev: React.MouseEvent) => {
+  const handlePaneCtx = useCallback((ev: React.MouseEvent | MouseEvent) => {
     ev.preventDefault();
-    const bounds = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-    const zoom = rf.getZoom(); const { x: vpX, y: vpY } = rf.getViewport();
-    setCm({
-      type: 'pane',
-      x: ev.clientX, y: ev.clientY,
-      canvasX: (ev.clientX - bounds.left - vpX) / zoom,
-      canvasY: (ev.clientY - bounds.top  - vpY) / zoom,
-    });
+    const p = rf.screenToFlowPosition({ x: ev.clientX, y: ev.clientY });
+    setCm({ type: 'pane', x: ev.clientX, y: ev.clientY, canvasX: p.x, canvasY: p.y });
   }, [rf]);
 
-  // ── Build context menu entries ────────────────────────────────────────────
   const cmEntries = useMemo((): MenuEntry[] => {
     if (!cm) return [];
-
     if (cm.type === 'node') {
       const nodeId = cm.targetId!;
-      const node   = nodes.find(n => n.id === nodeId);
+      const node = nodes.find(n => n.id === nodeId);
+      const isGroup = node?.type === 'subgraphNode';
       const curClasses = (node?.data.classNames as string[]) ?? [];
-      const classDefs  = diagram.classDefs;
-      const classColors: Record<string, string> = {
-        have: '#16a34a', core: '#a78bfa', sibling: '#0284c7',
-        broken: '#dc2626', missing: '#dc2626', groupbox: '#9ca3af',
-      };
-
+      const curShape = (node?.data.shape as string) ?? 'rect';
       return [
         {
-          label: 'Edit Label',
-          icon: <Pencil size={13} />,
-          shortcut: '↵↵',
+          label: 'Edit Label', icon: <Pencil size={13} />, shortcut: 'dbl-click',
           onClick: () => {
-            // trigger double-click by briefly focusing the node
-            const el = document.querySelector(`[data-id="${nodeId}"] div`) as HTMLElement | null;
+            const el = document.querySelector(`.react-flow__node[data-id="${CSS.escape(nodeId)}"] [data-shape], .react-flow__node[data-id="${CSS.escape(nodeId)}"] > div > div:last-child`) as HTMLElement | null;
             el?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
           },
         },
-        {
-          label: 'Clone (no connections)',
-          icon: <Copy size={13} />,
-          shortcut: '',
-          onClick: () => handleCloneNode(nodeId),
-        },
+        { label: 'Clone (no connections)', icon: <Copy size={13} />, onClick: () => handleCloneNode(nodeId) },
+        ...(!isGroup ? [{ kind: 'sep' } as MenuEntry, {
+          kind: 'chips', label: 'Shape',
+          options: SHAPE_OPTS.map(s => ({ id: s.id, label: s.label, active: curShape === s.id })),
+          onSelect: (id: string) => applyShape(nodeId, id),
+        } as MenuEntry] : []),
         { kind: 'sep' },
         {
-          kind: 'chips',
-          label: 'Style',
+          kind: 'chips', label: 'Style',
           options: [
             { id: '', label: 'none', active: curClasses.length === 0 },
-            ...classDefs.map(d => ({
-              id: d.name,
-              label: d.name,
-              active: curClasses.includes(d.name),
-              dot: classColors[d.name],
+            ...diagram.classDefs.map(d => ({
+              id: d.name, label: diagram.legend?.[d.name] ?? d.name, active: curClasses.includes(d.name),
+              dot: /stroke:\s*([^,;]+)/.exec(d.rawStyles)?.[1],
             })),
           ],
           onSelect: (id) => applyClass(nodeId, id),
         },
         { kind: 'sep' },
-        {
-          label: 'Disconnect All',
-          icon: <Unlink size={13} />,
-          onClick: () => disconnectNode(nodeId),
-        },
-        {
-          label: 'Delete Node',
-          icon: <Trash2 size={13} />,
-          danger: true,
-          shortcut: '⌫',
-          onClick: () => deleteNode(nodeId),
-        },
+        { label: 'Disconnect All', icon: <Unlink size={13} />, onClick: () => disconnectNode(nodeId) },
+        { label: isGroup ? 'Delete Section (and contents)' : 'Delete Node', icon: <Trash2 size={13} />, danger: true, shortcut: '⌫', onClick: () => removeNodes(new Set([nodeId])) },
       ];
     }
-
     if (cm.type === 'edge') {
       const edgeId = cm.targetId!;
-      const edge   = edges.find(e => e.id === edgeId);
-      const isBi   = !!edge?.markerStart;
-      const isDash = !!(edge?.style as React.CSSProperties)?.strokeDasharray;
+      const edge = edges.find(e => e.id === edgeId);
+      const d = (edge?.data ?? {}) as EdgeData;
       return [
         {
-          label: 'Edit Label',
-          icon: <Pencil size={13} />,
+          label: 'Edit Label', icon: <Pencil size={13} />, shortcut: 'dbl-click',
           onClick: () => {
-            // Find the edge label element and trigger a double-click
-            const el = document.querySelector(`[data-testid="rf__edge-${edgeId}"]`) as HTMLElement | null;
+            const el = document.querySelector(`.merman-edge-label[data-edge-id="${CSS.escape(edgeId)}"]`) as HTMLElement | null;
             el?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
           },
         },
+        { label: 'Reverse Direction', icon: <ArrowLeftRight size={13} />, shortcut: 'R', onClick: () => reverseEdges([edgeId]) },
         {
-          label: isBi ? 'Make One-directional' : 'Make Bidirectional',
-          icon: <ArrowLeftRight size={13} />,
-          onClick: () => toggleBidir(edgeId),
+          kind: 'chips', label: 'Arrow type (T cycles)',
+          options: EDGE_KINDS.map(k => ({ id: k.id, label: k.label, active: k.lineStyle === d.lineStyle && k.arrowStart === d.arrowStart && k.arrowEnd === d.arrowEnd })),
+          onSelect: (id) => setEdgeKind([edgeId], id),
         },
-        {
-          label: isDash ? 'Make Solid Line' : 'Make Dashed Line',
-          icon: <Minus size={13} />,
-          onClick: () => toggleDashed(edgeId),
-        },
+        { label: 'Auto-route Handles', icon: <Route size={13} />, disabled: !d.manualHandles, onClick: () => autoRoute([edgeId]) },
         { kind: 'sep' },
-        {
-          label: 'Delete Connection',
-          icon: <Trash2 size={13} />,
-          danger: true,
-          shortcut: '⌫',
-          onClick: () => deleteEdge(edgeId),
-        },
+        { label: 'Delete Connection', icon: <Trash2 size={13} />, danger: true, shortcut: '⌫', onClick: () => commit(rf.getNodes(), rf.getEdges().filter(e => e.id !== edgeId)) },
       ];
     }
-
-    // pane
     const cx = cm.canvasX ?? 0, cy = cm.canvasY ?? 0;
-    const hasCopied = clipboard.current.nodes.length > 0;
     return [
-      {
-        label: 'Add Node Here',
-        icon: <Plus size={13} />,
-        onClick: () => addNodeAt(cx, cy),
-      },
-      {
-        label: 'Add Section Here',
-        icon: <LayoutGrid size={13} />,
-        onClick: () => addSubgraphAt(cx, cy),
-      },
+      { label: 'Add Node Here', icon: <Plus size={13} />, onClick: () => addNodeAt(cx, cy) },
+      { label: 'Add Section Here', icon: <LayoutGrid size={13} />, onClick: () => addSubgraphAt(cx, cy) },
       { kind: 'sep' },
-      {
-        label: 'Paste',
-        icon: <Clipboard size={13} />,
-        shortcut: '⌘V',
-        disabled: !hasCopied,
-        onClick: () => {
-          const { nodes: cn, edges: ce } = clipboard.current;
-          if (!cn.length) return;
-          const idMap = new Map<string, string>();
-          const pasted = cn.map(n => {
-            const nid = uid(); idMap.set(n.id, nid);
-            const pos = { x: cx + (n.position.x - cn[0].position.x), y: cy + (n.position.y - cn[0].position.y) };
-            posMap.current.set(nid, pos);
-            return { ...n, id: nid, position: pos, selected: true, data: { ...n.data } };
-          });
-          const pe = ce.filter(e => idMap.has(e.source) && idMap.has(e.target))
-            .map(e => ({ ...e, id: uid(), source: idMap.get(e.source)!, target: idMap.get(e.target)! }));
-          setNodes(ns => {
-            const m = [...ns.map(n => ({ ...n, selected: false })), ...pasted];
-            setEdges(es => { const m2 = [...es.map(e2 => ({ ...e2, selected: false })), ...pe]; pushChange(m, m2); return m2; });
-            return m;
-          });
-        },
-      },
+      { label: 'Paste', icon: <Clipboard size={13} />, shortcut: '⌘V', disabled: !clipboard.current.nodes.length, onClick: () => paste({ x: cx, y: cy }) },
       { kind: 'sep' },
-      {
-        label: 'Select All',
-        icon: <CheckSquare size={13} />,
-        shortcut: '⌘A',
-        onClick: () => setNodes(ns => ns.map(n => ({ ...n, selected: true }))),
-      },
-      {
-        label: 'Fit View',
-        icon: <Maximize2 size={13} />,
-        shortcut: 'F',
-        onClick: () => rf.fitView({ duration: 300, padding: 0.12 }),
-      },
+      { label: 'Select All', icon: <CheckSquare size={13} />, shortcut: '⌘A', onClick: () => setNodes(ns => ns.map(n => ({ ...n, selected: true }))) },
+      { label: 'Fit View', icon: <Maximize2 size={13} />, shortcut: 'F', onClick: () => rf.fitView({ duration: 300, padding: 0.12 }) },
     ];
-  }, [cm, nodes, edges, diagram.classDefs, handleCloneNode, applyClass, disconnectNode, deleteNode, deleteEdge, toggleBidir, toggleDashed, addNodeAt, addSubgraphAt, rf, pushChange, setEdges, setNodes]);
+  }, [cm, nodes, edges, diagram.classDefs, diagram.legend, handleCloneNode, applyClass, applyShape, disconnectNode, removeNodes, reverseEdges, setEdgeKind, autoRoute, addNodeAt, addSubgraphAt, paste, rf, commit, setNodes]);
 
-  // ── Node/edge change wrappers ─────────────────────────────────────────────
+  // ── Change wrappers ───────────────────────────────────────────────────────
   const wrappedNodesChange: OnNodesChange<Node> = useCallback((changes: NodeChange<Node>[]) => {
     onNodesChange(changes);
-    if (changes.some(c => c.type === 'remove')) {
-      setNodes(ns => {
-        const ids = new Set(ns.map(n => n.id));
-        setEdges(es => { const ke = es.filter(e => ids.has(e.source) && ids.has(e.target)); pushChange(ns, ke); return ke; });
-        return ns;
-      });
-    }
-  }, [onNodesChange, pushChange, setEdges, setNodes]);
+    const resizeEnd = changes.some(c => c.type === 'dimensions' && 'resizing' in c && c.resizing === false);
+    if (resizeEnd) setTimeout(() => pushChange(rf.getNodes(), rf.getEdges()), 0);
+  }, [onNodesChange, pushChange, rf]);
 
   const wrappedEdgesChange: OnEdgesChange<Edge> = useCallback((changes) => {
     onEdgesChange(changes);
-    if (changes.some(c => c.type === 'remove')) {
-      setEdges(es => { pushChange(nodes, es); return es; });
-    }
-  }, [nodes, onEdgesChange, pushChange, setEdges]);
+  }, [onEdgesChange]);
 
-  // Watch for label edits from EditableEdge
-  const prevEdges = useRef<Edge[]>([]);
-  useEffect(() => {
-    const prev = prevEdges.current;
-    if (prev.length === edges.length && edges.some(e => prev.find(p => p.id === e.id && p.label !== e.label))) {
-      pushChange(nodes, edges);
-    }
-    prevEdges.current = edges;
-  }, [edges, nodes, pushChange]);
+  // ── Auto handles: pick the facing sides for edges without manual handles ──
+  const renderEdges = useMemo(() => {
+    const byId = new Map(nodes.map(n => [n.id, n]));
+    return edges.map(e => {
+      if ((e.data as EdgeData)?.manualHandles && e.sourceHandle && e.targetHandle) return e;
+      const s = byId.get(e.source), t = byId.get(e.target);
+      if (!s || !t) return e;
+      const sa = getAbsPos(s, nodes), ta = getAbsPos(t, nodes);
+      const ss = sizeOf(s), tsz = sizeOf(t);
+      const dx = (ta.x + tsz.w / 2) - (sa.x + ss.w / 2);
+      const dy = (ta.y + tsz.h / 2) - (sa.y + ss.h / 2);
+      const horiz = Math.abs(dx) > Math.abs(dy);
+      const sourceHandle = horiz ? (dx > 0 ? 'r' : 'l') : (dy > 0 ? 'b' : 't');
+      const targetHandle = horiz ? (dx > 0 ? 'l' : 'r') : (dy > 0 ? 't' : 'b');
+      return { ...e, sourceHandle, targetHandle };
+    });
+  }, [nodes, edges]);
 
-  // ── Context ───────────────────────────────────────────────────────────────
-  const ctx = useMemo(() => ({ tool, isDark, onLabelChange: handleLabelChange, onCloneNode: handleCloneNode }), [tool, isDark, handleLabelChange, handleCloneNode]);
+  const ctx = useMemo(() => ({ tool, isDark, onLabelChange: handleLabelChange, onEdgeLabelChange: handleEdgeLabelChange, onCloneNode: handleCloneNode }),
+    [tool, isDark, handleLabelChange, handleEdgeLabelChange, handleCloneNode]);
 
-  // ── Theme ─────────────────────────────────────────────────────────────────
-  const panelBg  = isDark ? 'rgba(17,24,39,.95)'  : '#fff';
+  const panelBg = isDark ? 'rgba(17,24,39,.95)' : '#fff';
   const panelBdr = isDark ? '#374151' : '#e5e7eb';
   const canvasBg = isDark ? '#0d1117' : '#f8fafc';
-  const gridCol  = isDark ? '#1a2233' : '#e9ecef';
-
-  const T = (p: { active?: boolean; onClick: () => void; title: string; children: React.ReactNode }) =>
-    <ToolBtn {...p} isDark={isDark} />;
-
+  const gridCol = isDark ? '#1a2233' : '#e2e5e9';
+  const T = (p: { active?: boolean; onClick: () => void; title: string; children: React.ReactNode; testId?: string }) => <ToolBtn {...p} isDark={isDark} />;
   const toolbarStyle: React.CSSProperties = {
-    display: 'flex', alignItems: 'center', gap: 2,
-    background: panelBg, border: `1px solid ${panelBdr}`,
-    borderRadius: 8, padding: '4px 6px',
-    boxShadow: isDark ? '0 4px 12px rgba(0,0,0,.5)' : '0 2px 8px rgba(0,0,0,.08)',
-    backdropFilter: 'blur(8px)', userSelect: 'none',
+    display: 'flex', alignItems: 'center', gap: 2, background: panelBg, border: `1px solid ${panelBdr}`,
+    borderRadius: 8, padding: '4px 6px', boxShadow: isDark ? '0 4px 12px rgba(0,0,0,.5)' : '0 2px 8px rgba(0,0,0,.08)',
+    backdropFilter: 'blur(8px)', userSelect: 'none', flexWrap: 'wrap',
   };
 
   return (
     <EditorContext.Provider value={ctx}>
       <div className="rf-wrap" style={{ width: '100%', height: '100%' }}>
         <ReactFlow
-          nodes={nodes} edges={edges}
+          nodes={nodes} edges={renderEdges}
           onNodesChange={wrappedNodesChange}
           onEdgesChange={wrappedEdgesChange}
           onConnect={handleConnect}
+          onReconnect={handleReconnect}
+          edgesReconnectable
+          reconnectRadius={14}
+          connectionRadius={36}
+          connectionMode={ConnectionMode.Loose}
           onNodeDragStop={handleNodeDragStop}
           onPaneClick={handlePaneClick}
           onNodeContextMenu={handleNodeCtx as never}
@@ -657,74 +664,93 @@ function VisualEditorInner({ diagram, isDark, onChange }: Props) {
           onPaneContextMenu={handlePaneCtx as never}
           nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES}
           defaultEdgeOptions={{ type: 'editableEdge' }}
-          connectionMode={'loose' as never}
           fitView fitViewOptions={{ padding: 0.12 }}
+          snapToGrid={snap} snapGrid={[16, 16]}
           nodesDraggable={tool === 'select'}
           nodesConnectable={tool === 'select'}
           elementsSelectable={tool === 'select'}
           panOnDrag={tool !== 'addNode'}
+          selectionKeyCode="Shift"
+          multiSelectionKeyCode={['Meta', 'Control']}
           deleteKeyCode={null}
+          minZoom={0.1}
           style={{ background: canvasBg }}
           colorMode={isDark ? 'dark' : 'light'}
         >
-          <Background color={gridCol} gap={24} size={1} />
+          <Background color={gridCol} gap={snap ? 16 : 24} size={snap ? 1.5 : 1} />
           <Controls showInteractive={false} style={{ background: panelBg, border: `1px solid ${panelBdr}`, borderRadius: 8 }} />
-          <MiniMap zoomable pannable nodeStrokeWidth={2}
-            style={{ background: isDark ? '#1a2233' : '#f9fafb', border: `1px solid ${panelBdr}`, borderRadius: 8 }} />
+          <MiniMap zoomable pannable nodeStrokeWidth={2} style={{ background: isDark ? '#1a2233' : '#f9fafb', border: `1px solid ${panelBdr}`, borderRadius: 8 }} />
 
           <Panel position="top-left">
             <div style={toolbarStyle}>
-              <T active={tool === 'select'}  onClick={() => setTool('select')}  title="Select / Move (default)"><MousePointer2 size={15} /></T>
-              <T active={tool === 'addNode'} onClick={() => setTool('addNode')} title="Add node — click canvas to place"><Plus size={15} /></T>
-              <T active={tool === 'clone'}   onClick={() => setTool('clone')}   title="Clone — hover node & click to copy"><Copy size={15} /></T>
+              <T active={tool === 'select'} onClick={() => setTool('select')} title="Select / Move"><MousePointer2 size={15} /></T>
+              <T active={tool === 'addNode'} onClick={() => setTool('addNode')} title="Add node: click canvas to place"><Plus size={15} /></T>
+              <T active={tool === 'clone'} onClick={() => setTool('clone')} title="Clone: click a node to copy"><Copy size={15} /></T>
               {Sep(isDark)}
-              <T onClick={() => rf.zoomIn({ duration: 200 })}             title="Zoom in (+)"><ZoomIn size={15} /></T>
-              <T onClick={() => rf.zoomOut({ duration: 200 })}            title="Zoom out (-)"><ZoomOut size={15} /></T>
+              <T onClick={() => rf.zoomIn({ duration: 200 })} title="Zoom in"><ZoomIn size={15} /></T>
+              <T onClick={() => rf.zoomOut({ duration: 200 })} title="Zoom out"><ZoomOut size={15} /></T>
               <T onClick={() => rf.fitView({ duration: 300, padding: 0.12 })} title="Fit view (F)"><Maximize2 size={15} /></T>
+              <T active={snap} onClick={() => setSnap(s => !s)} title="Snap to grid (G)" testId="snap-toggle"><Grid3x3 size={15} /></T>
               {Sep(isDark)}
               <T onClick={deleteSelected} title="Delete selected (Del)"><Trash2 size={15} /></T>
+              <T active={help} onClick={() => setHelp(h => !h)} title="Keyboard shortcuts (?)" testId="help-toggle"><HelpCircle size={15} /></T>
             </div>
+            {selectedNodes.length >= 2 && (
+              <div style={{ ...toolbarStyle, marginTop: 6 }} data-testid="align-bar">
+                <T onClick={() => align('left')} title="Align left"><AlignStartVertical size={15} /></T>
+                <T onClick={() => align('hcenter')} title="Align centers horizontally"><AlignCenterVertical size={15} /></T>
+                <T onClick={() => align('right')} title="Align right"><AlignEndVertical size={15} /></T>
+                {Sep(isDark)}
+                <T onClick={() => align('top')} title="Align top"><AlignStartHorizontal size={15} /></T>
+                <T onClick={() => align('vcenter')} title="Align middles vertically"><AlignCenterHorizontal size={15} /></T>
+                <T onClick={() => align('bottom')} title="Align bottom"><AlignEndHorizontal size={15} /></T>
+                {selectedNodes.length >= 3 && <>
+                  {Sep(isDark)}
+                  <T onClick={() => align('hdist')} title="Distribute horizontally"><AlignHorizontalSpaceAround size={15} /></T>
+                  <T onClick={() => align('vdist')} title="Distribute vertically"><AlignVerticalSpaceAround size={15} /></T>
+                </>}
+              </div>
+            )}
             {tool === 'addNode' && (
-              <div style={{ marginTop: 8, padding: '5px 10px', background: '#6366f1', color: '#fff', borderRadius: 6, fontSize: 11, fontWeight: 500, boxShadow: '0 2px 6px rgba(99,102,241,.4)' }}>
-                Click canvas to place · Right-click canvas for more options
+              <div style={{ marginTop: 8, padding: '5px 10px', background: '#6366f1', color: '#fff', borderRadius: 6, fontSize: 11, fontWeight: 500 }}>
+                Click canvas to place · Esc to exit
               </div>
             )}
             {tool === 'clone' && (
-              <div style={{ marginTop: 8, padding: '5px 10px', background: '#d97706', color: '#fff', borderRadius: 6, fontSize: 11, fontWeight: 500, boxShadow: '0 2px 6px rgba(217,119,6,.4)' }}>
-                Hover any node, then click to clone (no connections)
+              <div style={{ marginTop: 8, padding: '5px 10px', background: '#d97706', color: '#fff', borderRadius: 6, fontSize: 11, fontWeight: 500 }}>
+                Click any node to clone it (no connections)
+              </div>
+            )}
+            {help && (
+              <div data-testid="help-panel" style={{ ...toolbarStyle, marginTop: 6, display: 'block', padding: '8px 12px', maxWidth: 380, fontSize: 11, color: isDark ? '#d1d5db' : '#374151' }}>
+                <div style={{ fontWeight: 700, marginBottom: 6 }}>Shortcuts</div>
+                <table style={{ borderCollapse: 'collapse' }}><tbody>
+                  {SHORTCUTS.map(([k, v]) => (
+                    <tr key={k}>
+                      <td style={{ padding: '2px 10px 2px 0', whiteSpace: 'nowrap' }}><code style={{ background: isDark ? '#1f2937' : '#f3f4f6', borderRadius: 4, padding: '1px 5px' }}>{k}</code></td>
+                      <td style={{ padding: '2px 0' }}>{v}</td>
+                    </tr>
+                  ))}
+                </tbody></table>
               </div>
             )}
           </Panel>
 
           <Panel position="bottom-left">
-            <div style={{ fontSize: 10, color: isDark ? '#6b7280' : '#9ca3af', display: 'flex', alignItems: 'center', gap: 5, padding: '3px 8px', background: isDark ? 'rgba(17,24,39,.7)' : 'rgba(255,255,255,.75)', border: `1px solid ${panelBdr}`, borderRadius: 6, backdropFilter: 'blur(4px)' }}>
+            <div style={{ fontSize: 10, color: isDark ? '#6b7280' : '#9ca3af', display: 'flex', alignItems: 'center', gap: 5, padding: '3px 8px', background: isDark ? 'rgba(17,24,39,.7)' : 'rgba(255,255,255,.75)', border: `1px solid ${panelBdr}`, borderRadius: 6, marginLeft: 44 }}>
               <GitBranch size={10} />
-              Right-click anything for options · Drag handle to connect · ⌘C/⌘V · Drop node into section to nest
+              Drag node edges to connect · drag edge ends to reconnect · R reverse · T arrow type · ? help
             </div>
           </Panel>
         </ReactFlow>
       </div>
 
-      {/* Context menu */}
-      {cm && (
-        <ContextMenu
-          x={cm.x} y={cm.y}
-          entries={cmEntries}
-          onClose={() => setCm(null)}
-          isDark={isDark}
-        />
-      )}
+      {cm && <ContextMenu x={cm.x} y={cm.y} entries={cmEntries} onClose={() => setCm(null)} isDark={isDark} />}
     </EditorContext.Provider>
   );
 }
 
-// ─── Public export ────────────────────────────────────────────────────────────
-
-export interface VisualEditorProps {
-  diagram: ParsedDiagram;
-  isDark: boolean;
-  onChange: (d: ParsedDiagram) => void;
-}
+export interface VisualEditorProps { diagram: ParsedDiagram; isDark: boolean; onChange: (d: ParsedDiagram) => void }
 
 export function VisualEditor({ diagram, isDark, onChange }: VisualEditorProps) {
   return (

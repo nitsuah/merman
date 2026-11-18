@@ -1,0 +1,60 @@
+flowchart LR
+    subgraph LOCAL["LOCAL"]
+        direction TB
+        stash["stash<br>(prompt repo)"]
+        obsidian["obsidian +<br>nexus/smartlinks"]
+        Odysseus["Odysseus"]
+        ninerouter["9router"]
+        vhs["vhs<br>(llava, img sight)"]
+        Docker["Docker Hub<br>(AI cli + local models)"]
+        motor["motor-pool"]
+    end
+    subgraph FRONTIER["FRONTIER"]
+        direction TB
+        claude["Claude Code<br>(oauth) $20/mon"]
+        copilot["Copilot<br>(oauth) $10/mon"]
+        gemini["Gemini<br>(chat + cli) < $5/mon"]
+        free["Free Models:<br>OpenRouter, OpenCode,<br>Nvidia NIM, Ollama Cloud,<br>Groq, Kiro + more"]
+    end
+    subgraph CLOUD_INFRA["CLOUD INFRA"]
+        direction TB
+    end
+    Overseer["Overseer"]
+    Github["Github"]
+    Netlify["Netlify<br>$9/mon"]
+    Neon["Neon (db)<br>< $5/mon"]
+
+    obsidian --> stash
+    claude --> obsidian
+    Odysseus --> ninerouter
+    Odysseus --> vhs
+    vhs --> motor
+    ninerouter --> copilot
+    Overseer --> Github
+    Netlify --> Neon
+    Docker --> Neon
+
+     Odysseus:::core
+     stash:::have
+     obsidian:::have
+     ninerouter:::have
+     vhs:::have
+     Docker:::have
+     motor:::have
+     claude:::sibling
+     copilot:::sibling
+     gemini:::sibling
+     free:::sibling
+     Overseer:::have
+     Github:::sibling
+     Netlify:::missing
+     Neon:::missing
+     LOCAL:::groupbox
+     FRONTIER:::groupbox
+     CLOUD_INFRA:::groupbox
+    classDef have fill:#f0fdf4,stroke:#16a34a,stroke-width:2px,color:#000000
+    classDef core fill:#f5f3ff,stroke:#a78bfa,stroke-width:2px,color:#000000
+    classDef sibling fill:#e0f2fe,stroke:#0284c7,stroke-width:2px,color:#000000
+    classDef broken fill:#fef2f2,stroke:#dc2626,stroke-width:2px,color:#000000
+    classDef missing fill:#fef2f2,stroke:#dc2626,stroke-width:2px,stroke-dasharray: 3 3,color:#000000
+    classDef groupbox fill:transparent,stroke:#9ca3af,stroke-width:1px,color:#000000

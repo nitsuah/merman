@@ -1,11 +1,13 @@
 import { memo, useState, useEffect, useRef, useCallback, useContext } from 'react';
-import { Handle, NodeResizer, Position, type NodeProps } from '@xyflow/react';
+import { NodeResizer, type NodeProps } from '@xyflow/react';
+import { SideHandles, useIsConnectTarget } from './handles';
 import { EditorContext } from '../EditorContext';
 
 function SubgraphNode({ id, data, selected }: NodeProps) {
   const { onLabelChange, tool, onCloneNode, isDark } = useContext(EditorContext);
   const label  = data.label  as string;
-  const styles = data.styles as Record<string, string>;
+  const styles = (data.styles ?? {}) as Record<string, string>;
+  const isTarget = useIsConnectTarget(id);
 
   const [editing, setEditing] = useState(false);
   const [draft,   setDraft]   = useState('');
@@ -26,16 +28,6 @@ function SubgraphNode({ id, data, selected }: NodeProps) {
     : (hasStyle ? styles.borderColor : isDark ? '#374151' : '#9ca3af');
   const titleColor = hasStyle ? (styles.color ?? (isDark ? '#e5e7eb' : '#374151')) : (isDark ? '#d1d5db' : '#374151');
 
-  const showHandles = hovered || selected;
-  const handleBase: React.CSSProperties = {
-    width: 10, height: 10,
-    background: isDark ? '#818cf8' : '#6366f1',
-    border: `2px solid ${isDark ? '#111827' : '#fff'}`,
-    borderRadius: '50%',
-    opacity: showHandles ? 0.8 : 0,
-    transition: 'opacity .15s',
-    zIndex: 10,
-  };
 
   return (
     <div
@@ -45,9 +37,10 @@ function SubgraphNode({ id, data, selected }: NodeProps) {
         width: '100%', height: '100%', borderRadius: 8,
         borderWidth: 1,
         borderStyle: (styles.borderStyle as string) ?? 'solid',
-        borderColor: borderCol,
+        borderColor: isTarget ? '#22c55e' : borderCol,
+        boxShadow: isTarget ? '0 0 0 2px #22c55e' : undefined,
         backgroundColor: bg,
-        boxSizing: 'border-box', overflow: 'hidden', position: 'relative',
+        boxSizing: 'border-box', overflow: 'visible', position: 'relative',
         transition: 'border-color .1s',
       }}
     >
@@ -58,11 +51,7 @@ function SubgraphNode({ id, data, selected }: NodeProps) {
         lineStyle={{ strokeDasharray: '4 2' }}
       />
 
-      {/* Subgraph-level handles (for cross-subgraph connections) */}
-      <Handle type="source" position={Position.Top}    style={{ ...handleBase, top: -5 }}    />
-      <Handle type="source" position={Position.Right}  style={{ ...handleBase, right: -5 }}  />
-      <Handle type="source" position={Position.Bottom} style={{ ...handleBase, bottom: -5 }} />
-      <Handle type="source" position={Position.Left}   style={{ ...handleBase, left: -5 }}   />
+      <SideHandles nodeId={id} visible={hovered || !!selected} isDark={isDark} />
 
       {/* Title bar */}
       <div
@@ -75,7 +64,7 @@ function SubgraphNode({ id, data, selected }: NodeProps) {
           color: titleColor,
           cursor: tool === 'clone' ? 'copy' : tool === 'select' ? 'text' : 'default',
           background: isDark ? 'rgba(17,24,39,.45)' : 'rgba(255,255,255,.6)',
-          minHeight: 28, display: 'flex', alignItems: 'center', gap: 6,
+          minHeight: 28, display: 'flex', alignItems: 'center', gap: 6, borderRadius: '8px 8px 0 0',
         }}
       >
         {tool === 'clone' && hovered && (
@@ -103,6 +92,7 @@ function SubgraphNode({ id, data, selected }: NodeProps) {
             }}
           />
         ) : label}
+        {data.direction ? <span style={{ marginLeft: 'auto', fontSize: 9, fontWeight: 500, opacity: .55 }}>{String(data.direction)}</span> : null}
       </div>
     </div>
   );
