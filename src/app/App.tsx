@@ -1,9 +1,16 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
-import { Moon, Sun, Download, Image as ImageIcon, Undo2, Redo2, AlertTriangle, Code2 } from 'lucide-react';
-import { toSvg } from 'html-to-image';
+import { Moon, Sun, Download, Image as ImageIcon, Undo2, Redo2, AlertTriangle, Code2, FileImage } from 'lucide-react';
 import { parseMermaid, parseClassDefStyles, type ParsedDiagram } from './utils/parseMermaid';
 import { serializeMermaid } from './utils/serializeMermaid';
-import { VisualEditor } from './components/VisualEditor';
+import { VisualEditor, type EditorApi } from './components/VisualEditor';
+import { retargetLayout } from './utils/retargetLayout';
+
+declare global {
+  interface Window {
+    /** Headless hooks used by scripts/render.mjs */
+    merman?: { ready: () => boolean; exportSvg: (o?: { isDark?: boolean }) => string; exportPng: (scale?: number, o?: { isDark?: boolean }) => Promise<string>; source: () => string; unknown: () => { line: number; text: string }[] };
+  }
+}
 
 const STORE_KEY = 'merman-source';
 const loadSaved = (): string | null => { try { return localStorage.getItem(STORE_KEY); } catch { return null; } };
@@ -96,7 +103,9 @@ export default function App() {
   const [isDark, setIsDark] = useState(() => {
     try { return localStorage.getItem('infra-theme') === 'dark'; } catch { return false; }
   });
-  const [initial] = useState(() => loadFromHash() ?? loadSaved() ?? DEFAULT_SOURCE);
+  const [fromHash] = useState(() => loadFromHash());
+  const [initial] = useState(() => fromHash ?? loadSaved() ?? DEFAULT_SOURCE);
+  const apiRef = useRef<EditorApi | null>(null);
   const [source, setSource] = useState(initial);
   const [diagram, setDiagram] = useState<ParsedDiagram>(() => parseMermaid(initial));
   const [editorOpen, setEditorOpen] = useState(false);
@@ -107,13 +116,22 @@ export default function App() {
   const [, bump] = useState(0);
   const sourceRef = useRef(source);
   sourceRef.current = source;
+  const diagramRef = useRef(diagram);
+  diagramRef.current = diagram;
 
   // ── History-aware source commit ──────────────────────────────────────────
-  const commitSource = useCallback((next: string, parsed?: ParsedDiagram) => {
+  const lastCommit = useRef<{ origin: string; at: number }>({ origin: '', at: 0 });
+  const commitSource = useCallback((next: string, parsed?: ParsedDiagram, origin: 'visual' | 'text' | 'command' = 'visual') => {
     const prev = sourceRef.current;
     if (next === prev) return;
-    past.current.push(prev);
-    if (past.current.length > HISTORY_MAX) past.current.shift();
+    // Collapse a typing session in the code panel into one undo step
+    const now = Date.now();
+    const coalesce = origin === 'text' && lastCommit.current.origin === 'text' && now - lastCommit.current.at < 4000;
+    lastCommit.current = { origin, at: now };
+    if (!coalesce) {
+      past.current.push(prev);
+      if (past.current.length > HISTORY_MAX) past.current.shift();
+    }
     future.current = [];
     sourceRef.current = next;
     setSource(next);
@@ -123,6 +141,7 @@ export default function App() {
   }, []);
 
   const undo = useCallback(() => {
+    lastCommit.current = { origin: '', at: 0 };
     const prev = past.current.pop();
     if (prev === undefined) return;
     future.current.push(sourceRef.current);
@@ -156,12 +175,13 @@ export default function App() {
   useEffect(() => {
     const t = setTimeout(() => {
       try {
+        if (fromHash !== null && source === fromHash) return; // just viewing a shared link
         if (source === DEFAULT_SOURCE) localStorage.removeItem(STORE_KEY);
         else localStorage.setItem(STORE_KEY, source);
       } catch { /* storage unavailable (sandboxed iframe etc.) */ }
     }, 400);
     return () => clearTimeout(t);
-  }, [source]);
+  }, [source, fromHash]);
 
   const toggleTheme = () => setIsDark(d => {
     try { localStorage.setItem('infra-theme', !d ? 'dark' : 'light'); } catch { /* */ }
@@ -180,22 +200,32 @@ export default function App() {
     download(url, `${slug}.mmd`);
     URL.revokeObjectURL(url);
   };
-  const handleExportSvg = async () => {
-    const el = document.querySelector('.react-flow') as HTMLElement | null;
-    if (!el) return;
+  const handleExportSvg = () => {
+    const svg = apiRef.current?.exportSvg();
+    if (!svg) return;
+    const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+    download(url, `${slug}.svg`);
+    URL.revokeObjectURL(url);
+  };
+  const handleExportPng = async () => {
     try {
-      const dataUrl = await toSvg(el, {
-        backgroundColor: isDark ? '#0d1117' : '#f8fafc',
-        filter: (n) => {
-          const c = (n as HTMLElement).classList;
-          return !c || !(c.contains('react-flow__minimap') || c.contains('react-flow__controls') || c.contains('react-flow__panel'));
-        },
-      });
-      download(dataUrl, `${slug}.svg`);
+      const png = await apiRef.current?.exportPng(2);
+      if (png) download(png, `${slug}.png`);
     } catch (err) {
-      alert('SVG export failed: ' + (err as Error).message);
+      alert('PNG export failed: ' + (err as Error).message);
     }
   };
+
+  // Headless hooks (render CLI, automation)
+  useEffect(() => {
+    window.merman = {
+      ready: () => !!apiRef.current?.isReady(),
+      exportSvg: (o) => apiRef.current?.exportSvg(o) ?? '',
+      exportPng: (scale, o) => apiRef.current?.exportPng(scale, o) ?? Promise.resolve(''),
+      source: () => sourceRef.current,
+      unknown: () => diagramRef.current.unknown ?? [],
+    };
+  }, []);
 
   // ── Visual editor → text ─────────────────────────────────────────────────
   const handleDiagramChange = useCallback((d: ParsedDiagram) => {
@@ -203,23 +233,23 @@ export default function App() {
   }, [commitSource]);
 
   // ── Text → visual (Apply button, or live after a pause) ──────────────────
-  const handleApplyText = useCallback(() => commitSource(textDraft), [textDraft, commitSource]);
+  const handleApplyText = useCallback(() => commitSource(textDraft, undefined, 'text'), [textDraft, commitSource]);
   useEffect(() => {
     if (textDraft === source) return;
-    const t = setTimeout(() => commitSource(textDraft), 700);
+    const t = setTimeout(() => commitSource(textDraft, undefined, 'text'), 700);
     return () => clearTimeout(t);
   }, [textDraft, source, commitSource]);
 
-  const handleResetText = useCallback(() => commitSource(DEFAULT_SOURCE), [commitSource]);
+  const handleResetText = useCallback(() => commitSource(DEFAULT_SOURCE, undefined, 'command'), [commitSource]);
 
-  // ── Direction toggle: change direction and re-run auto layout ────────────
+  // ── Direction toggle: rotate manual positions (or auto layout if none) ────
   const setDirection = useCallback((dir: string) => {
-    const d = { ...diagram, direction: dir, layout: undefined };
-    commitSource(serializeMermaid(d), d);
+    const d = { ...diagram, direction: dir, layout: retargetLayout(diagram, dir) };
+    commitSource(serializeMermaid(d), d, 'command');
   }, [diagram, commitSource]);
   const relayout = useCallback(() => {
     const d = { ...diagram, layout: undefined };
-    commitSource(serializeMermaid(d), d);
+    commitSource(serializeMermaid(d), d, 'command');
   }, [diagram, commitSource]);
 
   // ── Legend from classDefs (labels from `%% legend:` when present) ────────
@@ -314,7 +344,8 @@ export default function App() {
           {iconBtn(undo, 'Undo (Ctrl/⌘+Z)', <Undo2 size={13} />, { disabled: !past.current.length, testId: 'undo' })}
           {iconBtn(redo, 'Redo (Ctrl/⌘+Shift+Z)', <Redo2 size={13} />, { disabled: !future.current.length, testId: 'redo' })}
           {iconBtn(handleDownload, 'Download Mermaid source (.mmd)', <><Download size={13} /> .mmd</>)}
-          {iconBtn(handleExportSvg, 'Export current view as SVG', <><ImageIcon size={13} /> SVG</>)}
+          {iconBtn(handleExportSvg, 'Export the whole diagram as SVG', <><ImageIcon size={13} /> SVG</>, { testId: 'export-svg' })}
+          {iconBtn(handleExportPng, 'Export the whole diagram as PNG (2x)', <><FileImage size={13} /> PNG</>, { testId: 'export-png' })}
           {iconBtn(() => setEditorOpen(o => !o), editorOpen ? 'Hide source editor' : 'Edit source', <><Code2 size={13} /> {editorOpen ? 'Hide Source' : 'Edit Source'}</>, { highlight: editorOpen, testId: 'toggle-source' })}
           <button onClick={toggleTheme} title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
             style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 30, height: 30, borderRadius: 6, border: `1px solid ${btnBdr}`, background: btnBg, color: btnTxt, cursor: 'pointer' }}>
@@ -351,7 +382,7 @@ export default function App() {
           </div>
         )}
         <div style={{ flex: 1, minWidth: 0 }}>
-          <VisualEditor diagram={diagram} isDark={isDark} onChange={handleDiagramChange} />
+          <VisualEditor diagram={diagram} isDark={isDark} onChange={handleDiagramChange} apiRef={apiRef} />
         </div>
       </main>
     </div>

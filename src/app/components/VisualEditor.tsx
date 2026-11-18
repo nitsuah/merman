@@ -7,7 +7,7 @@ import {
   type NodeTypes, type EdgeTypes, type OnConnect,
   type OnNodesChange, type OnEdgesChange,
   BaseEdge, EdgeLabelRenderer, getBezierPath,
-  type EdgeProps, type NodeChange, ConnectionMode,
+  type EdgeProps, type NodeChange, ConnectionMode, useNodesInitialized,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {
@@ -23,17 +23,24 @@ import { ContextMenu, type MenuEntry } from './ContextMenu';
 import ServiceNode from './nodes/ServiceNode';
 import SubgraphNode from './nodes/SubgraphNode';
 import { diagramToFlow, flowToDiagram, edgeVisual, markerFor, NODE_W, NODE_H } from '../utils/diagramToFlow';
-import type { ParsedDiagram, LineStyle, NodeShape } from '../utils/parseMermaid';
+import type { ParsedDiagram, LineStyle, NodeShape, HeadKind } from '../utils/parseMermaid';
+import { measuredSizes } from '../utils/retargetLayout';
+import { buildSvg, svgToPng } from '../utils/exportSvg';
 
 // ─── Edge kinds ──────────────────────────────────────────────────────────────
 
-export const EDGE_KINDS: { id: string; label: string; lineStyle: LineStyle; arrowStart: boolean; arrowEnd: boolean }[] = [
+export const EDGE_KINDS: { id: string; label: string; lineStyle: LineStyle; arrowStart: boolean; arrowEnd: boolean; endHead?: HeadKind }[] = [
   { id: 'arrow',  label: '-->',  lineStyle: 'solid',  arrowStart: false, arrowEnd: true },
   { id: 'dotted', label: '-.->', lineStyle: 'dotted', arrowStart: false, arrowEnd: true },
   { id: 'thick',  label: '==>',  lineStyle: 'thick',  arrowStart: false, arrowEnd: true },
   { id: 'open',   label: '---',  lineStyle: 'solid',  arrowStart: false, arrowEnd: false },
   { id: 'bidir',  label: '<-->', lineStyle: 'solid',  arrowStart: true,  arrowEnd: true },
+  { id: 'cross',  label: '--x',  lineStyle: 'solid',  arrowStart: false, arrowEnd: true, endHead: 'cross' },
+  { id: 'circle', label: '--o',  lineStyle: 'solid',  arrowStart: false, arrowEnd: true, endHead: 'circle' },
 ];
+const kindMatches = (k: typeof EDGE_KINDS[number], d: EdgeData) =>
+  k.lineStyle === d.lineStyle && k.arrowStart === d.arrowStart && k.arrowEnd === d.arrowEnd
+  && (k.endHead ?? 'arrow') === (d.endHead ?? 'arrow') && (d.startHead ?? 'arrow') === 'arrow';
 
 const SHAPE_OPTS: { id: NodeShape; label: string }[] = [
   { id: 'rect', label: '[ ]' }, { id: 'round', label: '( )' }, { id: 'stadium', label: '([ ])' },
@@ -41,10 +48,38 @@ const SHAPE_OPTS: { id: NodeShape; label: string }[] = [
   { id: 'hexagon', label: '{{ }}' }, { id: 'subroutine', label: '[[ ]]' },
 ];
 
-type EdgeData = { lineStyle: LineStyle; arrowStart: boolean; arrowEnd: boolean; label?: string; manualHandles?: boolean };
+type EdgeData = {
+  lineStyle: LineStyle; arrowStart: boolean; arrowEnd: boolean; label?: string; manualHandles?: boolean;
+  startHead?: HeadKind; endHead?: HeadKind; length?: number;
+};
 
 function styledEdge(e: Edge, d: EdgeData): Edge {
-  return { ...e, data: { ...e.data, ...d }, style: edgeVisual(d.lineStyle), markerStart: markerFor(d.arrowStart), markerEnd: markerFor(d.arrowEnd) };
+  return {
+    ...e, data: { ...e.data, ...d }, style: edgeVisual(d.lineStyle),
+    markerStart: markerFor(d.arrowStart, d.startHead), markerEnd: markerFor(d.arrowEnd, d.endHead),
+  };
+}
+
+/** Custom x / o arrowheads referenced as markerStart/markerEnd ids. */
+function MarkerDefs() {
+  return (
+    <svg style={{ position: 'absolute', width: 0, height: 0 }} aria-hidden>
+      <defs>
+        <marker id="merman-cross" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="11" markerHeight="11" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+          <path d="M1,1L9,9M9,1L1,9" stroke="#6b7280" strokeWidth="2" />
+        </marker>
+        <marker id="merman-circle" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="10" markerHeight="10" orient="auto-start-reverse" markerUnits="userSpaceOnUse">
+          <circle cx="5" cy="5" r="4" fill="#fff" stroke="#6b7280" strokeWidth="1.5" />
+        </marker>
+      </defs>
+    </svg>
+  );
+}
+
+export interface EditorApi {
+  exportSvg: (opts?: { isDark?: boolean }) => string;
+  exportPng: (scale?: number, opts?: { isDark?: boolean }) => Promise<string>;
+  isReady: () => boolean;
 }
 
 // ─── Geometry helpers ────────────────────────────────────────────────────────
@@ -160,12 +195,12 @@ interface CMState { type: 'node' | 'edge' | 'pane'; x: number; y: number; canvas
 
 // ─── Inner editor ────────────────────────────────────────────────────────────
 
-interface Props { diagram: ParsedDiagram; isDark: boolean; onChange: (d: ParsedDiagram) => void }
+interface Props { diagram: ParsedDiagram; isDark: boolean; onChange: (d: ParsedDiagram) => void; apiRef?: React.MutableRefObject<EditorApi | null> }
 
 const diagramKey = (d: ParsedDiagram) =>
   JSON.stringify({ n: d.nodes, s: d.subgraphs, e: d.edges, l: d.layout, c: d.classDefs, st: d.styles, d: d.direction });
 
-function VisualEditorInner({ diagram, isDark, onChange }: Props) {
+function VisualEditorInner({ diagram, isDark, onChange, apiRef }: Props) {
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [tool, setTool] = useState<Tool>('select');
@@ -331,11 +366,11 @@ function VisualEditorInner({ diagram, isDark, onChange }: Props) {
       const d = e.data as EdgeData;
       let k = EDGE_KINDS.find(x => x.id === kindId);
       if (kindId === 'cycle') {
-        const cur = EDGE_KINDS.findIndex(x => x.lineStyle === d.lineStyle && x.arrowStart === d.arrowStart && x.arrowEnd === d.arrowEnd);
+        const cur = EDGE_KINDS.findIndex(x => kindMatches(x, d));
         k = EDGE_KINDS[(cur + 1) % EDGE_KINDS.length];
       }
       if (!k) return e;
-      return styledEdge(e, { ...d, lineStyle: k.lineStyle, arrowStart: k.arrowStart, arrowEnd: k.arrowEnd });
+      return styledEdge(e, { ...d, lineStyle: k.lineStyle, arrowStart: k.arrowStart, arrowEnd: k.arrowEnd, endHead: k.endHead, startHead: undefined });
     });
   }, [mapEdges]);
 
@@ -581,7 +616,7 @@ function VisualEditorInner({ diagram, isDark, onChange }: Props) {
         { label: 'Reverse Direction', icon: <ArrowLeftRight size={13} />, shortcut: 'R', onClick: () => reverseEdges([edgeId]) },
         {
           kind: 'chips', label: 'Arrow type (T cycles)',
-          options: EDGE_KINDS.map(k => ({ id: k.id, label: k.label, active: k.lineStyle === d.lineStyle && k.arrowStart === d.arrowStart && k.arrowEnd === d.arrowEnd })),
+          options: EDGE_KINDS.map(k => ({ id: k.id, label: k.label, active: kindMatches(k, d) })),
           onSelect: (id) => setEdgeKind([edgeId], id),
         },
         { label: 'Auto-route Handles', icon: <Route size={13} />, disabled: !d.manualHandles, onClick: () => autoRoute([edgeId]) },
@@ -615,6 +650,7 @@ function VisualEditorInner({ diagram, isDark, onChange }: Props) {
   // ── Auto handles: pick the facing sides for edges without manual handles ──
   const renderEdges = useMemo(() => {
     const byId = new Map(nodes.map(n => [n.id, n]));
+    for (const n of nodes) if (n.measured?.width) measuredSizes.set(n.id, { w: n.measured.width, h: n.measured.height ?? NODE_H });
     return edges.map(e => {
       if ((e.data as EdgeData)?.manualHandles && e.sourceHandle && e.targetHandle) return e;
       const s = byId.get(e.source), t = byId.get(e.target);
@@ -629,6 +665,24 @@ function VisualEditorInner({ diagram, isDark, onChange }: Props) {
       return { ...e, sourceHandle, targetHandle };
     });
   }, [nodes, edges]);
+
+  // ── Export / headless API ──────────────────────────────────────────────────
+  const nodesInitialized = useNodesInitialized();
+  const settledRef = useRef(false);
+  useEffect(() => {
+    if (!nodesInitialized) { settledRef.current = false; return; }
+    const t = setTimeout(() => { settledRef.current = true; }, 150);
+    return () => clearTimeout(t);
+  }, [nodesInitialized, nodes, edges]);
+  useEffect(() => {
+    if (!apiRef) return;
+    const root = () => document.querySelector('.rf-wrap') ?? document;
+    apiRef.current = {
+      exportSvg: (o) => buildSvg(rf.getNodes(), rf.getEdges(), root(), { isDark: o?.isDark ?? isDark }),
+      exportPng: (scale = 2, o) => svgToPng(buildSvg(rf.getNodes(), rf.getEdges(), root(), { isDark: o?.isDark ?? isDark }), scale),
+      isReady: () => settledRef.current && rf.getNodes().every(n => !!n.measured?.width),
+    };
+  }, [apiRef, rf, isDark]);
 
   const ctx = useMemo(() => ({ tool, isDark, onLabelChange: handleLabelChange, onEdgeLabelChange: handleEdgeLabelChange, onCloneNode: handleCloneNode }),
     [tool, isDark, handleLabelChange, handleEdgeLabelChange, handleCloneNode]);
@@ -647,6 +701,7 @@ function VisualEditorInner({ diagram, isDark, onChange }: Props) {
   return (
     <EditorContext.Provider value={ctx}>
       <div className="rf-wrap" style={{ width: '100%', height: '100%' }}>
+        <MarkerDefs />
         <ReactFlow
           nodes={nodes} edges={renderEdges}
           onNodesChange={wrappedNodesChange}
@@ -750,12 +805,12 @@ function VisualEditorInner({ diagram, isDark, onChange }: Props) {
   );
 }
 
-export interface VisualEditorProps { diagram: ParsedDiagram; isDark: boolean; onChange: (d: ParsedDiagram) => void }
+export type VisualEditorProps = Props;
 
-export function VisualEditor({ diagram, isDark, onChange }: VisualEditorProps) {
+export function VisualEditor(props: VisualEditorProps) {
   return (
     <ReactFlowProvider>
-      <VisualEditorInner diagram={diagram} isDark={isDark} onChange={onChange} />
+      <VisualEditorInner {...props} />
     </ReactFlowProvider>
   );
 }
