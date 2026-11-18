@@ -1,5 +1,5 @@
-import type { ParsedDiagram, FlowSubgraph, FlowNode, FlowEdge } from './parseMermaid';
-import { shapeDelims } from './parseMermaid';
+import type { ParsedDiagram, FlowSubgraph, FlowNode, FlowEdge, PassLine } from './parseMermaid';
+import { shapeDelims, edgeKeys } from './parseMermaid';
 
 const encodeLabel = (s: string) => s.replace(/"/g, '#quot;');
 
@@ -9,45 +9,101 @@ function nodeDecl(n: FlowNode): string {
   return `${n.id}${o}"${encodeLabel(n.label)}"${c}`;
 }
 
-export function linkToken(e: Pick<FlowEdge, 'lineStyle' | 'arrowStart' | 'arrowEnd'>): string {
-  const start = e.arrowStart ? '<' : '';
+const HEAD_CH = { arrow: '>', cross: 'x', circle: 'o' } as const;
+
+/** Mermaid link token for an edge: `-->`, `--->`, `-.->`, `==>`, `---`, `<-->`, `--x`, `o--o`, ... */
+export function linkToken(e: Pick<FlowEdge, 'lineStyle' | 'arrowStart' | 'arrowEnd' | 'startHead' | 'endHead' | 'length'>): string {
+  const n = Math.max(1, e.length ?? 1);
+  const start = e.arrowStart ? (e.startHead && e.startHead !== 'arrow' ? HEAD_CH[e.startHead] : '<') : '';
+  const end = e.arrowEnd ? HEAD_CH[e.endHead ?? 'arrow'] : '';
   let body: string;
-  if (e.lineStyle === 'dotted') body = '-.-';
-  else if (e.lineStyle === 'thick') body = e.arrowEnd ? '==' : '===';
-  else body = e.arrowEnd ? '--' : '---';
-  return `${start}${body}${e.arrowEnd ? '>' : ''}`;
+  if (e.lineStyle === 'dotted') body = `-${'.'.repeat(n)}-`;
+  else if (e.lineStyle === 'thick') body = '='.repeat(end ? n + 1 : n + 2);
+  else body = '-'.repeat(end ? n + 1 : n + 2);
+  return `${start}${body}${end}`;
+}
+
+function edgeLabel(lbl?: string): string {
+  if (!lbl) return '';
+  const enc = encodeLabel(lbl);
+  return /[|]/.test(lbl) ? `|"${enc}"|` : `|${enc}|`;
 }
 
 export function serializeMermaid(diagram: ParsedDiagram, opts: { layout?: boolean } = {}): string {
   const lines: string[] = [];
+  const keys = edgeKeys(diagram.edges);
+
+  // ── where each kept line goes ──────────────────────────────────────────
+  const usedClasses = new Set([...diagram.nodes, ...diagram.subgraphs].flatMap(x => x.classNames));
+  const present = new Set<string>(['start', 'header']);
+  for (const s of diagram.subgraphs) {
+    present.add(`sg:${s.id}`); present.add(`end:${s.id}`);
+    if (s.direction) present.add(`dir:${s.id}`);
+  }
+  for (const n of diagram.nodes) present.add(`node:${n.id}`);
+  for (const k of keys) present.add(`edge:${k}`);
+  for (const c of usedClasses) present.add(`class:${c}`);
+  for (const st of diagram.styles ?? []) present.add(`style:${st.id}`);
+  for (const cd of diagram.classDefs) present.add(`classDef:${cd.name}`);
+
+  const subIds = new Set(diagram.subgraphs.map(s => s.id));
+  const byAnchor = new Map<string, PassLine[]>();
+  const orphansByScope = new Map<string, PassLine[]>();
+  for (const p of diagram.passthrough ?? []) {
+    if (present.has(p.after)) {
+      if (!byAnchor.has(p.after)) byAnchor.set(p.after, []);
+      byAnchor.get(p.after)!.push(p);
+    } else {
+      const scope = p.scope && subIds.has(p.scope) ? p.scope : '';
+      if (!orphansByScope.has(scope)) orphansByScope.set(scope, []);
+      orphansByScope.get(scope)!.push(p);
+    }
+  }
+  const emit = (anchor: string, pad: string) => {
+    for (const p of byAnchor.get(anchor) ?? []) lines.push(`${pad}${p.text}`);
+  };
+
+  // ── front matter, header ───────────────────────────────────────────────
   if (diagram.title) lines.push('---', `title: ${diagram.title}`, '---');
+  emit('start', '');
   lines.push(`flowchart ${diagram.direction}`);
   if (diagram.legend && Object.keys(diagram.legend).length) {
     lines.push(`    %% legend: ${Object.entries(diagram.legend).map(([k, v]) => `${k}=${v}`).join(', ')}`);
   }
+  emit('header', '    ');
 
+  const renderNode = (node: FlowNode, pad: string) => {
+    lines.push(`${pad}${nodeDecl(node)}`);
+    emit(`node:${node.id}`, pad);
+  };
   const renderSubgraph = (sub: FlowSubgraph, depth: number): void => {
     const pad = '    '.repeat(depth);
     const childPad = '    '.repeat(depth + 1);
     lines.push(`${pad}subgraph ${sub.id}["${encodeLabel(sub.label)}"]`);
-    if (sub.direction) lines.push(`${childPad}direction ${sub.direction}`);
+    emit(`sg:${sub.id}`, childPad);
+    if (sub.direction) { lines.push(`${childPad}direction ${sub.direction}`); emit(`dir:${sub.id}`, childPad); }
     for (const cs of diagram.subgraphs.filter(s => s.parentId === sub.id)) renderSubgraph(cs, depth + 1);
-    for (const node of diagram.nodes.filter(n => n.parentId === sub.id)) lines.push(`${childPad}${nodeDecl(node)}`);
+    for (const node of diagram.nodes.filter(n => n.parentId === sub.id)) renderNode(node, childPad);
+    for (const p of orphansByScope.get(sub.id) ?? []) lines.push(`${childPad}${p.text}`);
     lines.push(`${pad}end`);
+    emit(`end:${sub.id}`, pad);
   };
 
   for (const sub of diagram.subgraphs.filter(s => !s.parentId)) renderSubgraph(sub, 1);
-  for (const node of diagram.nodes.filter(n => !n.parentId)) lines.push(`    ${nodeDecl(node)}`);
+  for (const node of diagram.nodes.filter(n => !n.parentId)) renderNode(node, '    ');
 
   if (diagram.edges.length) lines.push('');
-  for (const e of diagram.edges) {
-    const lbl = e.label ? `|${encodeLabel(e.label).replace(/\|/g, '/')}|` : '';
-    // Mermaid has no "<--" (start-only arrow): write it flipped
-    if (e.arrowStart && !e.arrowEnd) lines.push(`    ${e.target} ${linkToken({ ...e, arrowStart: false, arrowEnd: true })}${lbl} ${e.source}`);
-    else lines.push(`    ${e.source} ${linkToken(e)}${lbl} ${e.target}`);
-  }
+  diagram.edges.forEach((e, i) => {
+    const lbl = edgeLabel(e.label);
+    // Mermaid has no start-only arrow: write it flipped
+    if (e.arrowStart && !e.arrowEnd) {
+      lines.push(`    ${e.target} ${linkToken({ ...e, arrowStart: false, arrowEnd: true, endHead: e.startHead, startHead: undefined })}${lbl} ${e.source}`);
+    } else {
+      lines.push(`    ${e.source} ${linkToken(e)}${lbl} ${e.target}`);
+    }
+    emit(`edge:${keys[i]}`, '    ');
+  });
 
-  // class assignments, grouped by class
   const byClass = new Map<string, string[]>();
   for (const item of [...diagram.nodes, ...diagram.subgraphs]) {
     for (const cls of item.classNames) {
@@ -56,16 +112,17 @@ export function serializeMermaid(diagram: ParsedDiagram, opts: { layout?: boolea
     }
   }
   if (byClass.size) lines.push('');
-  for (const [cls, ids] of byClass) lines.push(`    class ${ids.join(',')} ${cls}`);
+  for (const [cls, ids] of byClass) { lines.push(`    class ${ids.join(',')} ${cls}`); emit(`class:${cls}`, '    '); }
 
-  for (const st of diagram.styles ?? []) lines.push(`    style ${st.id} ${st.raw}`);
+  for (const st of diagram.styles ?? []) { lines.push(`    style ${st.id} ${st.raw}`); emit(`style:${st.id}`, '    '); }
 
   if (diagram.classDefs.length) lines.push('');
-  for (const cd of diagram.classDefs) lines.push(`    classDef ${cd.name} ${cd.rawStyles}`);
+  for (const cd of diagram.classDefs) { lines.push(`    classDef ${cd.name} ${cd.rawStyles}`); emit(`classDef:${cd.name}`, '    '); }
 
-  if (diagram.passthrough?.length) {
+  const orphans = orphansByScope.get('') ?? [];
+  if (orphans.length) {
     lines.push('');
-    for (const p of diagram.passthrough) lines.push(`    ${p}`);
+    for (const p of orphans) lines.push(`    ${p.text}`);
   }
 
   const L = diagram.layout;

@@ -1,7 +1,9 @@
 // Run: npx tsx test-roundtrip.ts [file.mmd ...]
 import { readFileSync } from 'fs';
-import { parseMermaid, type ParsedDiagram } from './src/app/utils/parseMermaid';
+import { parseMermaid, edgeKeys, type ParsedDiagram } from './src/app/utils/parseMermaid';
 import { serializeMermaid } from './src/app/utils/serializeMermaid';
+import { diagramToFlow } from './src/app/utils/diagramToFlow';
+import { retargetLayout } from './src/app/utils/retargetLayout';
 
 let failures = 0;
 const check = (cond: boolean, msg: string) => { if (!cond) { failures++; console.log('  FAIL', msg); } };
@@ -75,7 +77,21 @@ const cases: [string, string, (d: ParsedDiagram) => boolean][] = [
   ['semicolons', 'flowchart LR\n A; B; A-->B', d => d.nodes.length === 2 && d.edges.length === 1],
   ['hyphen id', 'flowchart LR\n my-node --> B', d => d.nodes[0]?.id === 'my-node'],
   ['style', 'flowchart LR\n A\n style A fill:#f00', d => d.styles?.[0]?.id === 'A'],
-  ['unknown passthrough', 'flowchart LR\n A --x B\n click A "http://x"', d => d.unknown?.length === 1 && d.passthrough?.length === 2],
+  ['unknown passthrough', 'flowchart LR\n A --z B\n click A "http://x"', d => d.unknown?.length === 1 && d.passthrough?.length === 2],
+  ['--x', 'flowchart LR\n A --x B', d => d.edges[0]?.endHead === 'cross' && d.edges[0].arrowEnd],
+  ['--o', 'flowchart LR\n A --o B', d => d.edges[0]?.endHead === 'circle'],
+  ['o--o', 'flowchart LR\n A o--o B', d => d.edges[0]?.startHead === 'circle' && d.edges[0].endHead === 'circle'],
+  ['x--x', 'flowchart LR\n A x--x B', d => d.edges[0]?.startHead === 'cross' && d.edges[0].endHead === 'cross'],
+  ['-.-x', 'flowchart LR\n A -.-x B', d => d.edges[0]?.lineStyle === 'dotted' && d.edges[0].endHead === 'cross'],
+  ['---> long', 'flowchart LR\n A ---> B', d => d.edges[0]?.length === 2 && d.edges[0].arrowEnd],
+  ['----> long', 'flowchart LR\n A ----> B', d => d.edges[0]?.length === 3],
+  ['---- long open', 'flowchart LR\n A ---- B', d => d.edges[0]?.length === 2 && !d.edges[0].arrowEnd],
+  ['-..-> long dotted', 'flowchart LR\n A -..-> B', d => d.edges[0]?.length === 2 && d.edges[0].lineStyle === 'dotted'],
+  ['===> long thick', 'flowchart LR\n A ===> B', d => d.edges[0]?.length === 2 && d.edges[0].lineStyle === 'thick'],
+  ['-- text ---> long', 'flowchart LR\n A -- hi ---> B', d => d.edges[0]?.length === 2 && d.edges[0].label === 'hi'],
+  ['-- text --x', 'flowchart LR\n A -- hi --x B', d => d.edges[0]?.endHead === 'cross' && d.edges[0].label === 'hi'],
+  ['quoted pipe label', 'flowchart LR\n A -->|"a | b"| B', d => d.edges[0]?.label === 'a | b'],
+  ['id ending in x/o', 'flowchart LR\n box --> foo\n foo --- xo', d => d.edges.length === 2 && d.nodes.map(n => n.id).join() === 'box,foo,xo'],
   ['front matter title', '---\ntitle: Hello\n---\nflowchart LR\n A', d => d.title === 'Hello'],
   ['%% title', 'flowchart LR\n %% title: Hi\n A', d => d.title === 'Hi'],
   ['subgraph "Title"', 'flowchart LR\n subgraph "My Group"\n X\n end', d => d.subgraphs[0]?.label === 'My Group' && d.nodes[0]?.parentId === d.subgraphs[0].id],
@@ -86,6 +102,81 @@ for (const [name, src, ok] of cases) {
   check(!!ok(d), `case ${name}: assertion`);
   check(!!ok(parseMermaid(serializeMermaid(d))), `case ${name}: assertion after round trip`);
 }
+
+// 4. Serialized tokens
+const tok = (src: string) => serializeMermaid(parseMermaid(src)).split('\n').find(l => l.includes(' A ') || /^\s+A /.test(l))?.trim();
+const tokens: [string, string][] = [
+  ['A --x B', 'A --x B'], ['A o--o B', 'A o--o B'], ['A ---> B', 'A ---> B'], ['A ---- B', 'A ---- B'],
+  ['A -..-> B', 'A -..-> B'], ['A ===> B', 'A ===> B'], ['A <--> B', 'A <--> B'], ['A -->|"a | b"| B', 'A -->|"a | b"| B'],
+];
+for (const [src, want] of tokens) {
+  const got = serializeMermaid(parseMermaid(`flowchart LR\n ${src}`)).split('\n').map(l => l.trim()).find(l => l.startsWith('A '));
+  check(got === want, `token ${src}: got ${got}`);
+}
+void tok;
+
+// 5. Comments and unknown lines stay where they were
+const withComments = `%% file header
+flowchart LR
+  %% after header
+  subgraph G[Group]
+    %% top of group
+    a
+    %% after a
+    b
+  end
+  %% after group end
+  a --> b
+  %% after edge a-b
+  b --> c
+  click a "https://example.com"
+  weird ~~~ thing ~~~
+  classDef hot fill:#f00
+  %% after classDef
+`;
+const cOut = serializeMermaid(parseMermaid(withComments)).split('\n').map(l => l.trim());
+const after = (anchor: string, comment: string) => {
+  const i = cOut.findIndex(l => l === anchor);
+  return i >= 0 && cOut[i + 1] === comment;
+};
+check(cOut.indexOf('%% file header') < cOut.indexOf('flowchart LR'), 'comment before header stays before header');
+check(after('flowchart LR', '%% after header'), 'comment after header');
+check(after('subgraph G["Group"]', '%% top of group'), 'comment at top of group');
+check(after('a', '%% after a'), 'comment after node a');
+check(after('end', '%% after group end'), 'comment after end');
+check(after('a --> b', '%% after edge a-b'), 'comment after edge');
+check(after('b --> c', 'click a "https://example.com"'), 'click stays after its edge');
+check(after('click a "https://example.com"', 'weird ~~~ thing ~~~'), 'unknown line keeps its place');
+check(after('classDef hot fill:#f00', '%% after classDef'), 'comment after classDef');
+const cTwice = serializeMermaid(parseMermaid(serializeMermaid(parseMermaid(withComments))));
+check(cTwice === serializeMermaid(parseMermaid(withComments)), 'comments: stable over two round trips');
+
+// 6. Stable edge keys for manual handles
+const hSrc = 'flowchart LR\n A --> B\n B --> C\n%% merman:layout {"n":{},"e":{"B>C#0":["b","t"]}}';
+const hd = parseMermaid(hSrc);
+const flowA = diagramToFlow(hd).edges.find(e => e.source === 'B');
+check(flowA?.sourceHandle === 'b' && flowA?.targetHandle === 't', 'handles found by edge key');
+const reordered = parseMermaid('flowchart LR\n X --> Y\n B --> C\n A --> B\n%% merman:layout {"n":{},"e":{"B>C#0":["b","t"]}}');
+const flowB = diagramToFlow(reordered).edges.find(e => e.source === 'B');
+check(flowB?.sourceHandle === 'b', 'handles survive edge reordering');
+check(edgeKeys([{ source: 'a', target: 'b' }, { source: 'a', target: 'b' }]).join() === 'a>b#0,a>b#1', 'edgeKeys numbering');
+
+// 7. Isolated nodes in a group are packed in a grid, not one tall column
+const grid = diagramToFlow(parseMermaid('flowchart LR\n subgraph G\n a; b; c; d; e; f; g; h; i\n end'));
+const kids = grid.nodes.filter(n => n.parentId === 'G');
+const xs = new Set(kids.map(n => n.position.x)), ys = new Set(kids.map(n => n.position.y));
+check(xs.size >= 2 && ys.size >= 2 && ys.size < 9, `grid layout for isolated nodes (cols=${xs.size}, rows=${ys.size})`);
+const overl = kids.some((a, i) => kids.some((b, j) => i < j && Math.abs(a.position.x - b.position.x) < 110 && Math.abs(a.position.y - b.position.y) < 33));
+check(!overl, 'grid layout: no overlaps');
+
+// 8. Direction toggle rotates manual positions instead of discarding them
+const lr = parseMermaid('flowchart LR\n A --> B\n%% merman:layout {"n":{"A":[0,0],"B":[400,0]},"e":{"A>B#0":["r","l"]}}');
+const tb = retargetLayout(lr, 'TB')!;
+check(!!tb && tb.n!.A[1] < tb.n!.B[1] && Math.abs(tb.n!.A[0] - tb.n!.B[0]) < 2, `LR→TB: B below A (${JSON.stringify(tb?.n)})`);
+check(tb.e?.['A>B#0']?.join() === 'b,t', `LR→TB rotates handles (${tb.e?.['A>B#0']})`);
+const rl = retargetLayout(lr, 'RL')!;
+check(rl.n!.A[0] > rl.n!.B[0], 'LR→RL mirrors');
+check(retargetLayout(parseMermaid('flowchart LR\n A --> B'), 'TB') === undefined, 'no layout → auto layout');
 
 for (const f of process.argv.slice(2)) roundTrip(f, readFileSync(f, 'utf8'));
 

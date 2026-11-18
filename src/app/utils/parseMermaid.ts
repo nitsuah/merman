@@ -30,6 +30,9 @@ export interface FlowSubgraph {
 
 export type LineStyle = 'solid' | 'dotted' | 'thick';
 
+/** Arrowhead drawn when arrowStart/arrowEnd is set: arrow (default), cross (x) or circle (o). */
+export type HeadKind = 'arrow' | 'cross' | 'circle';
+
 export interface FlowEdge {
   id: string;
   source: string;
@@ -38,8 +41,37 @@ export interface FlowEdge {
   lineStyle: LineStyle;
   arrowStart: boolean;
   arrowEnd: boolean;
+  startHead?: HeadKind;
+  endHead?: HeadKind;
+  /** extra link length: 1 = normal (`-->`), 2 = `--->`, ... */
+  length?: number;
   sourceHandle?: string;
   targetHandle?: string;
+}
+
+/** Stable key per edge: `source>target#n` (n = occurrence among same-direction pairs). */
+export function edgeKeys(edges: Pick<FlowEdge, 'source' | 'target'>[]): string[] {
+  const seen = new Map<string, number>();
+  return edges.map(e => {
+    const base = `${e.source}>${e.target}`;
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    return `${base}#${n}`;
+  });
+}
+
+/**
+ * A line kept verbatim (comment, linkStyle, click, unparsed statement).
+ * `after` anchors it to the element it followed in the source so the
+ * serializer can put it back in the same place.
+ */
+export interface PassLine {
+  text: string;
+  /** anchor key: start | header | sg:ID | dir:ID | end:ID | node:ID | edge:KEY | classDef:NAME | class:CLS | style:ID */
+  after: string;
+  /** enclosing subgraph id at the time it was read */
+  scope?: string;
+  unknown?: boolean;
 }
 
 export interface DiagramLayout {
@@ -47,7 +79,7 @@ export interface DiagramLayout {
   n?: Record<string, [number, number]>;
   /** subgraph id -> [width, height] */
   s?: Record<string, [number, number]>;
-  /** edge index -> [sourceHandle, targetHandle] */
+  /** edge key (`source>target#n`, or a legacy numeric index) -> [sourceHandle, targetHandle] */
   e?: Record<string, [string, string]>;
 }
 
@@ -69,7 +101,7 @@ export interface ParsedDiagram {
   legend?: Record<string, string>;
   layout?: DiagramLayout;
   /** lines kept verbatim (comments, linkStyle, click, unparsed statements) */
-  passthrough?: string[];
+  passthrough?: PassLine[];
   /** statements we could not parse (subset of passthrough) */
   unknown?: UnknownLine[];
 }
@@ -170,15 +202,47 @@ function parseGroup(s: string, i: number): { refs: NodeRef[]; end: number } | nu
   return { refs, end: j };
 }
 
-interface LinkTok { lineStyle: LineStyle; arrowStart: boolean; arrowEnd: boolean; label?: string }
+interface LinkTok {
+  lineStyle: LineStyle; arrowStart: boolean; arrowEnd: boolean;
+  startHead?: HeadKind; endHead?: HeadKind; length: number; label?: string;
+}
 
-const TEXT_LINK_RE = /(<?)(--|==|-\.)\s+(.+?)\s+(-->|---|==>|===|\.->|\.-)/y;
-const PLAIN_LINK_RE = /(<?)(-\.+-|-{2,}|={2,})(>?)/y;
+const HEAD: Record<string, HeadKind> = { '<': 'arrow', '>': 'arrow', x: 'cross', o: 'circle' };
 
-function classify(body: string, start: string, end: string, closer?: string): LinkTok {
-  const src = body + (closer ?? '');
-  const lineStyle: LineStyle = src.includes('.') ? 'dotted' : src.startsWith('=') ? 'thick' : 'solid';
-  return { lineStyle, arrowStart: start === '<', arrowEnd: end === '>' };
+// `-- text -->`, `-. text .->`, `== text ==>` (and their open / x / o variants)
+const TEXT_LINK_RE = /(<|(?<=\s|^)[xo])?(--|==|-\.)\s+(.+?)\s+(?:(-{2,}|={2,}|\.+-)(>|[xo](?!\w))|(-{3,}|={3,}|\.+-)(?!>))/y;
+// `-->`, `--->`, `---`, `-.->`, `-..->`, `==>`, `===`, `--x`, `o--o`, `<-->` ...
+const PLAIN_LINK_RE = /(<|(?<=\s|^)[xo](?=[-=]))?(-\.+-|-{2,}|={2,})([>]|[xo](?![\w]))?/y;
+
+function classifyBody(body: string): { lineStyle: LineStyle; length: number } {
+  if (body.includes('.')) return { lineStyle: 'dotted', length: Math.max(1, (body.match(/\./g) ?? []).length) };
+  if (body.startsWith('=')) return { lineStyle: 'thick', length: Math.max(1, body.length - 1) };
+  return { lineStyle: 'solid', length: Math.max(1, body.length - 1) };
+}
+
+function makeTok(start: string | undefined, body: string, end: string | undefined): LinkTok {
+  const { lineStyle, length: rawLen } = classifyBody(body);
+  // `---` (open, no head) is the 1-length form; `----` is 2
+  const length = !end && lineStyle !== 'dotted' ? Math.max(1, rawLen - 1) : rawLen;
+  const tok: LinkTok = { lineStyle, length, arrowStart: !!start, arrowEnd: !!end };
+  if (start && HEAD[start] !== 'arrow') tok.startHead = HEAD[start];
+  if (end && HEAD[end] !== 'arrow') tok.endHead = HEAD[end];
+  return tok;
+}
+
+function readPipeLabel(s: string, k: number): { label: string; end: number } | null {
+  // |label| or |"label with | pipes"|
+  let j = skipWs(s, k + 1);
+  if (s[j] === '"') {
+    const q = s.indexOf('"', j + 1);
+    if (q !== -1) {
+      const close = skipWs(s, q + 1);
+      if (s[close] === '|') return { label: decodeLabel(s.slice(j + 1, q)), end: close + 1 };
+    }
+  }
+  const c = s.indexOf('|', k + 1);
+  if (c === -1) return null;
+  return { label: decodeLabel(s.slice(k + 1, c).trim()), end: c + 1 };
 }
 
 function parseLink(s: string, i: number): { link: LinkTok; end: number } | null {
@@ -189,28 +253,32 @@ function parseLink(s: string, i: number): { link: LinkTok; end: number } | null 
   TEXT_LINK_RE.lastIndex = i;
   let m = TEXT_LINK_RE.exec(s);
   if (m) {
-    const closer = m[4];
-    link = classify(m[2], m[1], closer.endsWith('>') ? '>' : '', closer);
+    const opener = m[2], closerBody = m[4] ?? m[6], head = m[5];
+    const lineStyle: LineStyle = opener === '-.' ? 'dotted' : opener === '==' ? 'thick' : 'solid';
+    const length = lineStyle === 'dotted'
+      ? Math.max(1, (closerBody.match(/\./g) ?? []).length)
+      : head ? Math.max(1, closerBody.length - 1) : Math.max(1, closerBody.length - 2);
+    link = { lineStyle, length, arrowStart: !!m[1], arrowEnd: !!head };
+    if (m[1] && HEAD[m[1]] !== 'arrow') link.startHead = HEAD[m[1]];
+    if (head && HEAD[head] !== 'arrow') link.endHead = HEAD[head];
     link.label = decodeLabel(m[3].trim().replace(/^"(.*)"$/, '$1'));
     j = i + m[0].length;
   } else {
     PLAIN_LINK_RE.lastIndex = i;
     m = PLAIN_LINK_RE.exec(s);
     if (!m) return null;
-    // a lone "--" with no arrow is not a link
-    if (m[2] === '--' && !m[3] && !m[1]) return null;
-    if (m[2] === '==' && !m[3] && !m[1]) return null;
-    link = classify(m[2], m[1], m[3]);
+    // a lone "--" / "==" with no head is not a link
+    if ((m[2] === '--' || m[2] === '==') && !m[3] && !m[1]) return null;
+    link = makeTok(m[1], m[2], m[3]);
     j = i + m[0].length;
   }
 
-  // -->|label|
   const k = skipWs(s, j);
   if (s[k] === '|') {
-    const c = s.indexOf('|', k + 1);
-    if (c === -1) return null;
-    link.label = decodeLabel(s.slice(k + 1, c).trim().replace(/^"(.*)"$/, '$1'));
-    j = c + 1;
+    const pl = readPipeLabel(s, k);
+    if (!pl) return null;
+    link.label = pl.label;
+    j = pl.end;
   }
   return { link, end: j };
 }
@@ -272,6 +340,13 @@ export function parseMermaid(text: string): ParsedDiagram {
   const subById = new Map<string, FlowSubgraph>();
   let ei = 0;
   let sawHeader = false;
+  let anchor = 'start';
+  const pairCount = new Map<string, number>();
+  const keep = (text: string, unknown = false, lineNo = 0) => {
+    const p: PassLine = { text, after: anchor, scope: subgraphStack.at(-1) };
+    if (unknown) { p.unknown = true; result.unknown!.push({ line: lineNo, text }); }
+    result.passthrough!.push(p);
+  };
 
   const addClass = (id: string, cls: string) => {
     const t = nodeById.get(id) ?? subById.get(id);
@@ -319,13 +394,22 @@ export function parseMermaid(text: string): ParsedDiagram {
     }
     // commit only after the whole statement parsed
     for (const p of pending) for (const r of p.refs) touchNode(r);
+    if (!links.length) anchor = `node:${pending.at(-1)!.refs.at(-1)!.id}`;
     for (const { from, to, link } of links) {
       for (const a of from) for (const b of to) {
-        result.edges.push({
+        const e: FlowEdge = {
           id: `e${ei++}`, source: a.id, target: b.id,
           label: link.label || undefined,
           lineStyle: link.lineStyle, arrowStart: link.arrowStart, arrowEnd: link.arrowEnd,
-        });
+        };
+        if (link.startHead) e.startHead = link.startHead;
+        if (link.endHead) e.endHead = link.endHead;
+        if (link.length > 1) e.length = link.length;
+        result.edges.push(e);
+        const base = `${a.id}>${b.id}`;
+        const n = pairCount.get(base) ?? 0;
+        pairCount.set(base, n + 1);
+        anchor = `edge:${base}#${n}`;
       }
     }
     return true;
@@ -341,7 +425,7 @@ export function parseMermaid(text: string): ParsedDiagram {
       const body = trimmed.slice(2).trim();
       let m: RegExpExecArray | null;
       if ((m = /^merman:layout\s+(\{.*\})\s*$/.exec(body))) {
-        try { result.layout = JSON.parse(m[1]); } catch { result.passthrough!.push(trimmed); }
+        try { result.layout = JSON.parse(m[1]); } catch { keep(trimmed); }
         return;
       }
       if ((m = /^title:\s*(.+)$/.exec(body))) { result.title = m[1].trim(); return; }
@@ -353,7 +437,7 @@ export function parseMermaid(text: string): ParsedDiagram {
         }
         return;
       }
-      result.passthrough!.push(trimmed);
+      keep(trimmed);
       return;
     }
 
@@ -363,11 +447,12 @@ export function parseMermaid(text: string): ParsedDiagram {
       if (!sawHeader && (m = /^(flowchart|graph)(?:\s+(TB|TD|BT|RL|LR))?\s*$/i.exec(st))) {
         result.direction = (m[2] ?? 'TB').toUpperCase();
         sawHeader = true;
+        anchor = 'header';
         continue;
       }
       if ((m = /^direction\s+(TB|TD|BT|RL|LR)$/i.exec(st))) {
         const sub = subById.get(subgraphStack.at(-1) ?? '');
-        if (sub) sub.direction = m[1].toUpperCase(); else result.direction = m[1].toUpperCase();
+        if (sub) { sub.direction = m[1].toUpperCase(); anchor = `dir:${sub.id}`; } else result.direction = m[1].toUpperCase();
         continue;
       }
       if ((m = /^subgraph\s+(.+)$/.exec(st))) {
@@ -387,11 +472,12 @@ export function parseMermaid(text: string): ParsedDiagram {
         subById.set(id, sub);
         result.subgraphs.push(sub);
         subgraphStack.push(id);
+        anchor = `sg:${id}`;
         continue;
       }
       if (st === 'end') {
-        if (subgraphStack.length) subgraphStack.pop();
-        else { result.passthrough!.push(st); result.unknown!.push({ line: lineNo, text: st }); }
+        if (subgraphStack.length) anchor = `end:${subgraphStack.pop()}`;
+        else keep(st, true, lineNo);
         continue;
       }
       if ((m = /^classDef\s+([\w,-]+)\s+(.+)$/.exec(st))) {
@@ -399,19 +485,22 @@ export function parseMermaid(text: string): ParsedDiagram {
           const existing = result.classDefs.find(c => c.name === name);
           if (existing) existing.rawStyles = m[2].trim();
           else result.classDefs.push({ name, rawStyles: m[2].trim() });
+          anchor = `classDef:${name}`;
         }
         continue;
       }
       if ((m = /^class\s+([\w,\s-]+?)\s+([\w-]+)$/.exec(st))) {
         for (const id of m[1].split(',').map(x => x.trim()).filter(Boolean)) addClass(id, m[2]);
+        anchor = `class:${m[2]}`;
         continue;
       }
       if ((m = /^style\s+([\w-]+)\s+(.+)$/.exec(st))) {
         result.styles!.push({ id: m[1], raw: m[2].trim() });
+        anchor = `style:${m[1]}`;
         continue;
       }
       if (/^(linkStyle|click|accTitle|accDescr)\b/.test(st)) {
-        result.passthrough!.push(st);
+        keep(st);
         continue;
       }
       // Bare subgraph reference inside a parent subgraph → nest it
@@ -422,8 +511,7 @@ export function parseMermaid(text: string): ParsedDiagram {
       }
       if (parseStatement(st)) continue;
 
-      result.passthrough!.push(st);
-      result.unknown!.push({ line: lineNo, text: st });
+      keep(st, true, lineNo);
     }
   });
 
