@@ -8,3 +8,6 @@ supportedArchitectures:
     - arm64
   libc:
     - glibc
+minimumReleaseAge: 10080
+blockExoticSubdeps: true
+trustPolicy: no-downgrade
