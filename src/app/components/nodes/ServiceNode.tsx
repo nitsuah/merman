@@ -135,6 +135,7 @@ function ServiceNode({ id, data, selected }: NodeProps) {
             style={{ border: 'none', outline: 'none', background: 'transparent', fontSize: 12, textAlign: 'center', width: '100%', color: 'inherit' }}
           />
         ) : (
+          // nosemgrep: typescript.react.security.audit.react-dangerouslysetinnerhtml.react-dangerouslysetinnerhtml -- label is passed through sanitizeLabel(), which escapes all markup except attribute-less br/b/i/u/small/code tags
           <div dangerouslySetInnerHTML={{ __html: sanitizeLabel(label) }} />
         )}
       </div>
