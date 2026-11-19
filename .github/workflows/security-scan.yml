@@ -1,4 +1,4 @@
-name: Secret scan
+name: Security scan
 
 on:
   push:
