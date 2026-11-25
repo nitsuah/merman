@@ -11,7 +11,8 @@
     "test": "tsx test-roundtrip.ts",
     "smoke": "node scripts/render.mjs fixtures/app-map.mmd /tmp/merman-smoke.svg",
     "typecheck": "tsc --noEmit -p .",
-    "test:journeys": "playwright test -c playwright.journeys.config.ts"
+    "test:journeys": "playwright test -c playwright.journeys.config.ts",
+    "test:e2e": "playwright test -c playwright.e2e.config.ts"
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.0.0",
@@ -27,6 +28,7 @@
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "6.3.0",
+    "mermaid": "^11.17.2",
     "playwright-core": "^1.65.1",
     "tailwindcss": "4.3.5",
     "tsx": "^4.23.15",

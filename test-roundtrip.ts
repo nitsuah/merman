@@ -4,6 +4,8 @@ import { parseMermaid, edgeKeys, type ParsedDiagram } from './src/app/utils/pars
 import { serializeMermaid } from './src/app/utils/serializeMermaid';
 import { diagramToFlow } from './src/app/utils/diagramToFlow';
 import { retargetLayout } from './src/app/utils/retargetLayout';
+import { flowToDiagram, setLinkStyleProp } from './src/app/utils/diagramToFlow';
+import { routeEdge, routeOrthogonal, polylineHits, reconnectAnchors, type Rect } from './src/app/utils/routeEdge';
 
 let failures = 0;
 const check = (cond: boolean, msg: string) => { if (!cond) { failures++; console.log('  FAIL', msg); } };
@@ -177,6 +179,55 @@ check(tb.e?.['A>B#0']?.join() === 'b,t', `LR→TB rotates handles (${tb.e?.['A>B
 const rl = retargetLayout(lr, 'RL')!;
 check(rl.n!.A[0] > rl.n!.B[0], 'LR→RL mirrors');
 check(retargetLayout(parseMermaid('flowchart LR\n A --> B'), 'TB') === undefined, 'no layout → auto layout');
+
+// 9. Invisible links (~~~) are real edges that round-trip
+const inv = roundTrip('invisible links', 'flowchart LR\n A ~~~ B\n B ~~~~ C\n C --> D', { edges: 3 });
+check(inv.edges[0].lineStyle === 'invisible' && !inv.edges[0].arrowEnd, '~~~ parsed as invisible edge');
+check(inv.edges[1].length === 2, '~~~~ keeps its length');
+const invOut = serializeMermaid(inv);
+check(invOut.includes('A ~~~ B') && invOut.includes('B ~~~~ C'), `~~~ serialized (${invOut.split('\n').filter(l => l.includes('~')).join(' | ')})`);
+check(inv.unknown?.length === 0, '~~~ is not reported as unknown');
+check(parseMermaid('flowchart LR\n weird ~~~ thing ~~~').unknown?.length === 1, 'malformed ~~~ line is still unknown');
+
+// 10. linkStyle lines attach to edges, follow them through edits, and round-trip
+const ls = roundTrip('linkStyle', 'flowchart LR\n A --> B\n B --> C\n C --> D\n linkStyle 0,2 stroke:#f00,stroke-width:2px\n linkStyle default stroke:#999', { edges: 3 });
+check(ls.edges[0].linkStyle === 'stroke:#f00,stroke-width:2px' && ls.edges[2].linkStyle === ls.edges[0].linkStyle && !ls.edges[1].linkStyle, 'linkStyle applied by index');
+check(ls.linkStyleDefault === 'stroke:#999', 'linkStyle default kept');
+check(!(ls.passthrough ?? []).some(p => p.text.startsWith('linkStyle')), 'linkStyle is modelled, not passthrough');
+const lsOut = serializeMermaid(ls);
+check(lsOut.includes('linkStyle 0,2 stroke:#f00,stroke-width:2px') && lsOut.includes('linkStyle default stroke:#999'), 'linkStyle serialized');
+// delete the first edge through the canvas model: the style moves with its edge (index 2 -> 1)
+const lsFlow = diagramToFlow(ls);
+const lsAfter = serializeMermaid(flowToDiagram(lsFlow.nodes, lsFlow.edges.slice(1), ls));
+check(lsAfter.includes('linkStyle 1 stroke:#f00,stroke-width:2px'), `linkStyle re-indexed after delete (${lsAfter.split('\n').filter(l => l.includes('linkStyle')).join(' | ')})`);
+check(lsFlow.edges[0].style?.stroke === '#f00', 'linkStyle colours the canvas edge');
+const lsOOR = parseMermaid('flowchart LR\n A --> B\n linkStyle 5 stroke:red');
+check(lsOOR.passthrough?.some(p => p.text === 'linkStyle 5 stroke:red') === true, 'out-of-range linkStyle kept verbatim');
+check(setLinkStyleProp('stroke:#f00,stroke-width:2px', 'stroke', '#00f') === 'stroke:#00f,stroke-width:2px', 'setLinkStyleProp replaces');
+check(setLinkStyleProp('stroke:#f00', 'stroke', undefined) === undefined, 'setLinkStyleProp clears');
+// invisible + linkStyle survive flow round trip
+const mixed = parseMermaid('flowchart LR\n A ~~~ B\n A --> C\n linkStyle 1 stroke:#0f0');
+const mf = diagramToFlow(mixed);
+const mOut = serializeMermaid(flowToDiagram(mf.nodes, mf.edges, mixed));
+check(mOut.includes('A ~~~ B') && mOut.includes('linkStyle 1 stroke:#0f0'), 'invisible + linkStyle through the canvas model');
+
+// 11. Edge routing
+const boxes: Rect[] = [{ id: 'A', x: 0, y: 0, w: 100, h: 40 }, { id: 'B', x: 400, y: 0, w: 100, h: 40 }, { id: 'M', x: 200, y: -20, w: 100, h: 80 }];
+const blocked = routeEdge({ x: 100, y: 20 }, 'right', { x: 400, y: 20 }, 'left', boxes, ['A', 'B'], 'smart');
+check(blocked.kind === 'orthogonal', 'smart routing detours when a node is in the way');
+check(!polylineHits(blocked.points, [boxes[2]], 0), 'routed path avoids the blocking node');
+check(blocked.points.slice(1).every((p, i) => p.x === blocked.points[i].x || p.y === blocked.points[i].y), 'routed path is orthogonal');
+const clear = routeEdge({ x: 100, y: 20 }, 'right', { x: 400, y: 20 }, 'left', boxes.slice(0, 2), ['A', 'B'], 'smart');
+check(clear.kind === 'bezier', 'smart routing keeps the curve when nothing is in the way');
+check(routeEdge({ x: 100, y: 20 }, 'right', { x: 400, y: 20 }, 'left', boxes, ['A', 'B'], 'curved').kind === 'bezier', 'curved mode never routes');
+check(routeEdge({ x: 100, y: 20 }, 'right', { x: 400, y: 20 }, 'left', boxes.slice(0, 2), ['A', 'B'], 'orthogonal').kind === 'orthogonal', 'orthogonal mode always routes');
+const around = routeOrthogonal({ x: 50, y: 40 }, 'bottom', { x: 450, y: 0 }, 'top', boxes);
+check(!!around && !polylineHits(around.slice(1, -1), boxes, 0), 'route between bottom and top handles goes around every box');
+// short edge: anchors are moved apart so both stay grabbable
+const near = reconnectAnchors({ x: 100, y: 20 }, 'right', { x: 120, y: 20 }, 'left', [{ x: 100, y: 20 }, { x: 120, y: 20 }], 14);
+check(near.adjusted && Math.hypot(near.source.x - near.target.x, near.source.y - near.target.y) >= 2 * near.r, `short edge anchors do not overlap (${JSON.stringify(near)})`);
+const far = reconnectAnchors({ x: 100, y: 20 }, 'right', { x: 300, y: 20 }, 'left', [{ x: 100, y: 20 }, { x: 300, y: 20 }], 14);
+check(!far.adjusted && far.source.x === 114 && far.target.x === 286, 'long edge anchors keep React Flow defaults');
 
 for (const f of process.argv.slice(2)) roundTrip(f, readFileSync(f, 'utf8'));
 

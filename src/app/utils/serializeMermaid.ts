@@ -14,6 +14,7 @@ const HEAD_CH = { arrow: '>', cross: 'x', circle: 'o' } as const;
 /** Mermaid link token for an edge: `-->`, `--->`, `-.->`, `==>`, `---`, `<-->`, `--x`, `o--o`, ... */
 export function linkToken(e: Pick<FlowEdge, 'lineStyle' | 'arrowStart' | 'arrowEnd' | 'startHead' | 'endHead' | 'length'>): string {
   const n = Math.max(1, e.length ?? 1);
+  if (e.lineStyle === 'invisible') return '~'.repeat(n + 2);
   const start = e.arrowStart ? (e.startHead && e.startHead !== 'arrow' ? HEAD_CH[e.startHead] : '<') : '';
   const end = e.arrowEnd ? HEAD_CH[e.endHead ?? 'arrow'] : '';
   let body: string;
@@ -94,7 +95,7 @@ export function serializeMermaid(diagram: ParsedDiagram, opts: { layout?: boolea
 
   if (diagram.edges.length) lines.push('');
   diagram.edges.forEach((e, i) => {
-    const lbl = edgeLabel(e.label);
+    const lbl = e.lineStyle === 'invisible' ? '' : edgeLabel(e.label);
     // Mermaid has no start-only arrow: write it flipped
     if (e.arrowStart && !e.arrowEnd) {
       lines.push(`    ${e.target} ${linkToken({ ...e, arrowStart: false, arrowEnd: true, endHead: e.startHead, startHead: undefined })}${lbl} ${e.source}`);
@@ -103,6 +104,18 @@ export function serializeMermaid(diagram: ParsedDiagram, opts: { layout?: boolea
     }
     emit(`edge:${keys[i]}`, '    ');
   });
+
+  // linkStyle: group edges that share a style; indices are positions in the list above
+  const linkStyleLines: string[] = [];
+  if (diagram.linkStyleDefault) linkStyleLines.push(`    linkStyle default ${diagram.linkStyleDefault}`);
+  const byStyle = new Map<string, number[]>();
+  diagram.edges.forEach((e, i) => {
+    if (!e.linkStyle) return;
+    if (!byStyle.has(e.linkStyle)) byStyle.set(e.linkStyle, []);
+    byStyle.get(e.linkStyle)!.push(i);
+  });
+  for (const [raw, idx] of byStyle) linkStyleLines.push(`    linkStyle ${idx.join(',')} ${raw}`);
+  if (linkStyleLines.length) lines.push('', ...linkStyleLines);
 
   const byClass = new Map<string, string[]>();
   for (const item of [...diagram.nodes, ...diagram.subgraphs]) {
