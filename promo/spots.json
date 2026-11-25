@@ -1,0 +1,114 @@
+{
+  "product": "merman",
+  "live": null,
+  "page": null,
+  "pagesDir": null,
+  "frontend": true,
+  "features": [
+    {
+      "id": "visual-editor",
+      "title": "Visual Mermaid editor",
+      "category": "Editor",
+      "screenshots": [
+        "docs/screenshots/visual-editor.png"
+      ],
+      "spots": []
+    },
+    {
+      "id": "source-sync",
+      "title": "Source stays in sync",
+      "category": "Editor",
+      "screenshots": [
+        "docs/screenshots/source-sync.png"
+      ],
+      "spots": []
+    },
+    {
+      "id": "node-shapes-and-arrows",
+      "title": "14 node shapes, 7 arrow types",
+      "category": "Editor",
+      "screenshots": [],
+      "spots": [],
+      "visual": "none"
+    },
+    {
+      "id": "subgraph-sections",
+      "title": "Nested sections",
+      "category": "Editor",
+      "screenshots": [],
+      "spots": [],
+      "visual": "none"
+    },
+    {
+      "id": "undo-redo",
+      "title": "Undo and redo",
+      "category": "Editor",
+      "screenshots": [],
+      "spots": [],
+      "visual": "none"
+    },
+    {
+      "id": "themes",
+      "title": "Light and dark themes",
+      "category": "Editor",
+      "screenshots": [
+        "docs/screenshots/themes.png"
+      ],
+      "spots": []
+    },
+    {
+      "id": "lossless-source",
+      "title": "Nothing silently dropped",
+      "category": "Source",
+      "screenshots": [
+        "docs/screenshots/lossless-source.png"
+      ],
+      "spots": []
+    },
+    {
+      "id": "share-link",
+      "title": "Share link (#mmd=)",
+      "category": "Share and export",
+      "screenshots": [],
+      "spots": [],
+      "visual": "none"
+    },
+    {
+      "id": "export",
+      "title": "SVG, PNG and .mmd export",
+      "category": "Share and export",
+      "screenshots": [],
+      "spots": [],
+      "visual": "none"
+    },
+    {
+      "id": "headless-render",
+      "title": "Headless render CLI",
+      "category": "Share and export",
+      "screenshots": [],
+      "spots": [],
+      "visual": "none"
+    },
+    {
+      "id": "offline-build",
+      "title": "One-file offline build",
+      "category": "Share and export",
+      "screenshots": [],
+      "spots": [],
+      "visual": "none"
+    }
+  ],
+  "spots": [],
+  "reels": [
+    {
+      "id": "hero",
+      "spots": [],
+      "published": null
+    }
+  ],
+  "brand": {
+    "source": null,
+    "derived": [],
+    "manual": []
+  }
+}

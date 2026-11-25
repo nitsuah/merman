@@ -2,6 +2,8 @@
 
 Mermaid flowchart ⇄ visual editor (React Flow). Edit the diagram or the source; both stay in sync. Originally from Figma Make: https://www.figma.com/design/OtKGbwZArYjEJ2ZUlXr1kQ/MERMAN
 
+See [FEATURES](./FEATURES.md) for what it does and the [ROADMAP](./ROADMAP.md) for what is next.
+
 ```sh
 npm i
 npm run dev            # dev server
@@ -9,6 +11,7 @@ npm run build          # dist/ (Netlify: see netlify.toml)
 npm run build:single   # dist-single/index.html, one offline file
 npm test               # parser/serializer/layout round-trip tests
 npm run typecheck
+npm run test:journeys   # nightly user journeys (needs the Playwright image; see tests/journeys)
 ```
 
 ## Render from the command line
