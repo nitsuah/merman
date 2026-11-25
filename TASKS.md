@@ -2,7 +2,7 @@
 
 ## Todo
 
-- [ ] Tidy the Figma Make leftovers: fill in or delete `guidelines/Guidelines.md`, drop the `figma:asset` resolver and the Make comment from `vite.config.ts`, and remove the stale `pnpm.overrides` Vite 6.4.6 pin from `package.json` (the project builds on Vite 8.3.8).
+- [x] Tidy the Figma Make leftovers: fill in or delete `guidelines/Guidelines.md`, drop the `figma:asset` resolver and the Make comment from `vite.config.ts`, and remove the stale `pnpm.overrides` Vite 6.4.6 pin from `package.json` (the project builds on Vite 8.3.8).
   - Priority: P3
 - [ ] Make `npm run smoke` portable (it writes `/tmp/merman-smoke.svg` and needs Chrome) and run it in the journeys image.
   - Priority: P3
