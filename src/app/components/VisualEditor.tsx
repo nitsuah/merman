@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useMemo, useContext } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useMemo, useContext, createContext } from 'react';
 import {
   ReactFlow, Background, Controls, MiniMap,
   useNodesState, useEdgesState,
@@ -15,14 +15,15 @@ import {
   Pencil, Unlink, ArrowLeftRight, LayoutGrid, CheckSquare, Clipboard, Grid3x3,
   AlignStartVertical, AlignCenterVertical, AlignEndVertical,
   AlignStartHorizontal, AlignCenterHorizontal, AlignEndHorizontal,
-  AlignHorizontalSpaceAround, AlignVerticalSpaceAround, HelpCircle, Route,
+  AlignHorizontalSpaceAround, AlignVerticalSpaceAround, HelpCircle, Route, Spline,
 } from 'lucide-react';
 
 import { EditorContext, type Tool } from './EditorContext';
 import { ContextMenu, type MenuEntry } from './ContextMenu';
 import ServiceNode from './nodes/ServiceNode';
 import SubgraphNode from './nodes/SubgraphNode';
-import { diagramToFlow, flowToDiagram, edgeVisual, markerFor, NODE_W, NODE_H } from '../utils/diagramToFlow';
+import { diagramToFlow, flowToDiagram, edgeVisual, edgeMarkers, setLinkStyleProp, parseLinkStyle, NODE_W, NODE_H } from '../utils/diagramToFlow';
+import { routeEdge, reconnectAnchors, ROUTE_MODES, type Rect, type RouteMode, type Side } from '../utils/routeEdge';
 import type { ParsedDiagram, LineStyle, NodeShape, HeadKind } from '../utils/parseMermaid';
 import { measuredSizes } from '../utils/retargetLayout';
 import { buildSvg, svgToPng } from '../utils/exportSvg';
@@ -37,6 +38,17 @@ export const EDGE_KINDS: { id: string; label: string; lineStyle: LineStyle; arro
   { id: 'bidir',  label: '<-->', lineStyle: 'solid',  arrowStart: true,  arrowEnd: true },
   { id: 'cross',  label: '--x',  lineStyle: 'solid',  arrowStart: false, arrowEnd: true, endHead: 'cross' },
   { id: 'circle', label: '--o',  lineStyle: 'solid',  arrowStart: false, arrowEnd: true, endHead: 'circle' },
+  { id: 'invisible', label: '~~~', lineStyle: 'invisible', arrowStart: false, arrowEnd: false },
+];
+
+/** linkStyle colours offered in the edge menu (written as `linkStyle N stroke:...`). */
+const EDGE_COLORS: { id: string; label: string; color?: string }[] = [
+  { id: '', label: 'default' },
+  { id: 'red', label: 'red', color: '#ef4444' },
+  { id: 'orange', label: 'orange', color: '#f97316' },
+  { id: 'green', label: 'green', color: '#22c55e' },
+  { id: 'blue', label: 'blue', color: '#3b82f6' },
+  { id: 'purple', label: 'purple', color: '#a855f7' },
 ];
 const kindMatches = (k: typeof EDGE_KINDS[number], d: EdgeData) =>
   k.lineStyle === d.lineStyle && k.arrowStart === d.arrowStart && k.arrowEnd === d.arrowEnd
@@ -50,15 +62,35 @@ const SHAPE_OPTS: { id: NodeShape; label: string }[] = [
 
 type EdgeData = {
   lineStyle: LineStyle; arrowStart: boolean; arrowEnd: boolean; label?: string; manualHandles?: boolean;
-  startHead?: HeadKind; endHead?: HeadKind; length?: number;
+  startHead?: HeadKind; endHead?: HeadKind; length?: number; linkStyle?: string;
 };
 
-function styledEdge(e: Edge, d: EdgeData): Edge {
+function styledEdge(e: Edge, d: EdgeData, defaultStyle?: string): Edge {
+  const data = { ...(e.data as EdgeData), ...d };
+  if (data.lineStyle === 'invisible') { data.label = undefined; }
   return {
-    ...e, data: { ...e.data, ...d }, style: edgeVisual(d.lineStyle),
-    markerStart: markerFor(d.arrowStart, d.startHead), markerEnd: markerFor(d.arrowEnd, d.endHead),
+    ...e, data, label: data.lineStyle === 'invisible' ? undefined : e.label,
+    style: edgeVisual(data.lineStyle, data.linkStyle, defaultStyle),
+    ...edgeMarkers(data, defaultStyle),
   };
 }
+
+// ─── Routing context: node boxes + mode, shared by every edge ────────────────
+
+const RouteContext = createContext<{ rects: Rect[]; mode: RouteMode }>({ rects: [], mode: 'smart' });
+const ROUTE_KEY = 'merman-route';
+const loadRouteMode = (): RouteMode => {
+  try {
+    const fromHash = /[#&]route=(\w+)/.exec(location.hash)?.[1];
+    const v = (fromHash ?? localStorage.getItem(ROUTE_KEY)) as RouteMode | null;
+    return v && ROUTE_MODES.includes(v) ? v : 'smart';
+  } catch { return 'smart'; }
+};
+const ROUTE_LABEL: Record<RouteMode, string> = {
+  smart: 'Edges: curved, routed around nodes when blocked',
+  orthogonal: 'Edges: orthogonal routes around nodes',
+  curved: 'Edges: plain curves (no routing)',
+};
 
 /** Custom x / o arrowheads referenced as markerStart/markerEnd ids. */
 function MarkerDefs() {
@@ -98,21 +130,54 @@ const sizeOf = (n: Node) => ({
 
 // ─── Editable edge ───────────────────────────────────────────────────────────
 
+const RECONNECT_RADIUS = 14;
+
 function EditableEdge({
-  id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition,
-  label, style, markerStart, markerEnd, selected,
+  id, source, target, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition,
+  label, style, markerStart, markerEnd, selected, data,
 }: EdgeProps) {
   const { onEdgeLabelChange, isDark } = useContext(EditorContext);
+  const { rects, mode } = useContext(RouteContext);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
-  const [path, lx, ly] = getBezierPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
+  const probeRef = useRef<SVGGElement>(null);
+  const invisible = (data as EdgeData | undefined)?.lineStyle === 'invisible';
+  const [bezier, bx, by] = getBezierPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
+  const sp = sourcePosition as Side, tp = targetPosition as Side;
+  const route = useMemo(
+    () => routeEdge({ x: sourceX, y: sourceY }, sp, { x: targetX, y: targetY }, tp, rects, [source, target], invisible ? 'curved' : mode),
+    [sourceX, sourceY, targetX, targetY, sp, tp, rects, source, target, mode, invisible],
+  );
+  const path = route.kind === 'orthogonal' ? route.path! : bezier;
+  const anchors = useMemo(
+    () => reconnectAnchors({ x: sourceX, y: sourceY }, sp, { x: targetX, y: targetY }, tp, route.points, RECONNECT_RADIUS),
+    [sourceX, sourceY, targetX, targetY, sp, tp, route],
+  );
+  // On short edges the label would sit on top of both reconnect anchors: lift it off the line.
+  const horizontalish = Math.abs(targetX - sourceX) >= Math.abs(targetY - sourceY);
+  const lift = anchors.adjusted && label ? 20 : 0;
+  const lx = (route.label?.x ?? bx) + (horizontalish ? 0 : lift), ly = (route.label?.y ?? by) - (horizontalish ? lift : 0);
+
+  // Short edges: React Flow's two reconnect circles overlap; move them onto the path.
+  useLayoutEffect(() => {
+    const g = probeRef.current?.closest('.react-flow__edge');
+    if (!g) return;
+    const a = anchors;
+    for (const [cls, p] of [['source', a.source], ['target', a.target]] as const) {
+      const c = g.querySelector(`.react-flow__edgeupdater-${cls}`);
+      if (!c) continue;
+      c.setAttribute('cx', String(p.x)); c.setAttribute('cy', String(p.y)); c.setAttribute('r', String(a.r));
+    }
+    g.toggleAttribute('data-short', a.adjusted);
+  });
   const commit = () => { setEditing(false); if (draft !== (label ?? '')) onEdgeLabelChange(id, draft.trim()); };
   useEffect(() => { if (editing) inputRef.current?.select(); }, [editing]);
   const st = style as React.CSSProperties;
 
   return (
     <>
+      <g ref={probeRef} data-route={route.kind} />
       <BaseEdge
         id={id} path={path} interactionWidth={18}
         style={{ ...st, stroke: selected ? '#6366f1' : st?.stroke, strokeWidth: Number(st?.strokeWidth ?? 1.5) + (selected ? 1 : 0) }}
@@ -120,7 +185,7 @@ function EditableEdge({
       />
       <EdgeLabelRenderer>
         <div
-          style={{ position: 'absolute', transform: `translate(-50%,-50%) translate(${lx}px,${ly}px)`, pointerEvents: 'all', zIndex: 10 }}
+          style={{ position: 'absolute', transform: `translate(-50%,-50%) translate(${lx}px,${ly}px)`, pointerEvents: anchors.adjusted && !label && !editing ? 'none' : 'all', zIndex: 10 }}
           className="nodrag nopan merman-edge-label"
           data-edge-id={id}
           onDoubleClick={e => { e.stopPropagation(); setDraft(String(label ?? '')); setEditing(true); }}
@@ -133,12 +198,13 @@ function EditableEdge({
               onKeyDown={e => { if (e.key === 'Enter') commit(); if (e.key === 'Escape') setEditing(false); e.stopPropagation(); }}
               style={{ border: '1px solid #6366f1', borderRadius: 4, padding: '2px 6px', fontSize: 11, background: '#fff', color: '#111', outline: 'none', minWidth: 90 }}
             />
-          ) : label ? (
+          ) : invisible ? null : label ? (
             <div title="Double-click to edit" style={{ background: isDark ? 'rgba(31,41,55,.95)' : 'rgba(249,250,251,.95)', border: `1px solid ${selected ? '#6366f1' : isDark ? '#374151' : '#e5e7eb'}`, borderRadius: 4, padding: '1px 6px', fontSize: 11, color: isDark ? '#d1d5db' : '#4b5563', cursor: 'text', whiteSpace: 'nowrap' }}>
               {label as string}
             </div>
           ) : (
-            <div title="Double-click to add a label" style={{ width: 26, height: 16, cursor: 'text', borderRadius: 4, border: selected ? '1px dashed #6366f1' : 'none' }} />
+            // on short edges the empty hit-area would cover the reconnect anchors; use the menu's Edit Label there
+            <div title="Double-click to add a label" style={{ width: 26, height: 16, cursor: 'text', borderRadius: 4, border: selected && !anchors.adjusted ? '1px dashed #6366f1' : 'none', pointerEvents: anchors.adjusted ? 'none' : undefined }} />
           )}
         </div>
       </EdgeLabelRenderer>
@@ -184,6 +250,7 @@ const SHORTCUTS: [string, string][] = [
   ['Ctrl/⌘ + Z', 'Undo'],
   ['Ctrl/⌘ + Shift + Z / Ctrl + Y', 'Redo'],
   ['G', 'Toggle snap to grid'],
+  ['E', 'Cycle edge routing: smart → orthogonal → curved'],
   ['F', 'Fit view'],
   ['?', 'Toggle this help'],
   ['Right-click', 'Context menu (shapes, styles, arrow types)'],
@@ -206,6 +273,12 @@ function VisualEditorInner({ diagram, isDark, onChange, apiRef }: Props) {
   const [tool, setTool] = useState<Tool>('select');
   const [cm, setCm] = useState<CMState | null>(null);
   const [snap, setSnap] = useState(false);
+  const [routeMode, setRouteMode] = useState<RouteMode>(loadRouteMode);
+  const cycleRoute = useCallback(() => setRouteMode(m => {
+    const next = ROUTE_MODES[(ROUTE_MODES.indexOf(m) + 1) % ROUTE_MODES.length];
+    try { localStorage.setItem(ROUTE_KEY, next); } catch { /* private mode */ }
+    return next;
+  }), []);
   const [help, setHelp] = useState(false);
   const rf = useReactFlow();
 
@@ -337,7 +410,7 @@ function VisualEditorInner({ diagram, isDark, onChange, apiRef }: Props) {
     const e = styledEdge({
       id: uid('e'), type: 'editableEdge', source: conn.source, target: conn.target,
       sourceHandle: conn.sourceHandle, targetHandle: conn.targetHandle, reconnectable: true,
-    } as Edge, { lineStyle: k.lineStyle, arrowStart: k.arrowStart, arrowEnd: k.arrowEnd, manualHandles: true });
+    } as Edge, { lineStyle: k.lineStyle, arrowStart: k.arrowStart, arrowEnd: k.arrowEnd, manualHandles: true }, diagramRef.current.linkStyleDefault);
     commit(rf.getNodes(), [...rf.getEdges(), e]);
   }, [rf, uid, commit]);
 
@@ -355,7 +428,7 @@ function VisualEditorInner({ diagram, isDark, onChange, apiRef }: Props) {
     mapEdges(e => {
       if (!set.has(e.id)) return e;
       const d = e.data as EdgeData;
-      return styledEdge({ ...e, source: e.target, target: e.source, sourceHandle: e.targetHandle, targetHandle: e.sourceHandle }, d);
+      return styledEdge({ ...e, source: e.target, target: e.source, sourceHandle: e.targetHandle, targetHandle: e.sourceHandle }, d, diagramRef.current.linkStyleDefault);
     });
   }, [mapEdges]);
 
@@ -366,11 +439,22 @@ function VisualEditorInner({ diagram, isDark, onChange, apiRef }: Props) {
       const d = e.data as EdgeData;
       let k = EDGE_KINDS.find(x => x.id === kindId);
       if (kindId === 'cycle') {
-        const cur = EDGE_KINDS.findIndex(x => kindMatches(x, d));
-        k = EDGE_KINDS[(cur + 1) % EDGE_KINDS.length];
+        // T skips `~~~`: it would drop the label; pick invisible from the menu instead
+        const cyc = EDGE_KINDS.filter(x => x.id !== 'invisible');
+        const cur = cyc.findIndex(x => kindMatches(x, d));
+        k = cyc[(cur + 1) % cyc.length];
       }
       if (!k) return e;
-      return styledEdge(e, { ...d, lineStyle: k.lineStyle, arrowStart: k.arrowStart, arrowEnd: k.arrowEnd, endHead: k.endHead, startHead: undefined });
+      return styledEdge(e, { ...d, lineStyle: k.lineStyle, arrowStart: k.arrowStart, arrowEnd: k.arrowEnd, endHead: k.endHead, startHead: undefined }, diagramRef.current.linkStyleDefault);
+    });
+  }, [mapEdges]);
+
+  const setEdgeColor = useCallback((ids: string[], color: string | undefined) => {
+    const set = new Set(ids);
+    mapEdges(e => {
+      if (!set.has(e.id)) return e;
+      const d = e.data as EdgeData;
+      return styledEdge(e, { ...d, linkStyle: setLinkStyleProp(d.linkStyle, 'stroke', color) }, diagramRef.current.linkStyleDefault);
     });
   }, [mapEdges]);
 
@@ -532,12 +616,13 @@ function VisualEditorInner({ diagram, isDark, onChange, apiRef }: Props) {
       else if (ev.key === 'r' || ev.key === 'R') reverseEdges(selEdges);
       else if (ev.key === 't' || ev.key === 'T') { if (selEdges.length) setEdgeKind(selEdges, 'cycle'); }
       else if (ev.key === 'g' || ev.key === 'G') setSnap(s => !s);
+      else if (ev.key === 'e' || ev.key === 'E') cycleRoute();
       else if (ev.key === 'f' || ev.key === 'F') rf.fitView({ duration: 300, padding: 0.12 });
       else if (ev.key === '?') setHelp(h => !h);
     };
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
-  }, [rf, deleteSelected, paste, reverseEdges, setEdgeKind, setNodes]);
+  }, [rf, deleteSelected, paste, reverseEdges, setEdgeKind, setNodes, cycleRoute]);
 
   // ── Pane click: add node / close menu ─────────────────────────────────────
   const handlePaneClick = useCallback((ev: React.MouseEvent) => {
@@ -619,6 +704,14 @@ function VisualEditorInner({ diagram, isDark, onChange, apiRef }: Props) {
           options: EDGE_KINDS.map(k => ({ id: k.id, label: k.label, active: kindMatches(k, d) })),
           onSelect: (id) => setEdgeKind([edgeId], id),
         },
+        ...(d.lineStyle !== 'invisible' ? [{
+          kind: 'chips', label: 'Colour (linkStyle)',
+          options: EDGE_COLORS.map(c => {
+            const cur = parseLinkStyle(d.linkStyle).stroke;
+            return { id: c.id, label: c.label, dot: c.color, active: c.color ? cur === c.color : !cur };
+          }),
+          onSelect: (id: string) => setEdgeColor([edgeId], EDGE_COLORS.find(c => c.id === id)?.color),
+        } as MenuEntry] : []),
         { label: 'Auto-route Handles', icon: <Route size={13} />, disabled: !d.manualHandles, onClick: () => autoRoute([edgeId]) },
         { kind: 'sep' },
         { label: 'Delete Connection', icon: <Trash2 size={13} />, danger: true, shortcut: '⌫', onClick: () => commit(rf.getNodes(), rf.getEdges().filter(e => e.id !== edgeId)) },
@@ -634,7 +727,7 @@ function VisualEditorInner({ diagram, isDark, onChange, apiRef }: Props) {
       { label: 'Select All', icon: <CheckSquare size={13} />, shortcut: '⌘A', onClick: () => setNodes(ns => ns.map(n => ({ ...n, selected: true }))) },
       { label: 'Fit View', icon: <Maximize2 size={13} />, shortcut: 'F', onClick: () => rf.fitView({ duration: 300, padding: 0.12 }) },
     ];
-  }, [cm, nodes, edges, diagram.classDefs, diagram.legend, handleCloneNode, applyClass, applyShape, disconnectNode, removeNodes, reverseEdges, setEdgeKind, autoRoute, addNodeAt, addSubgraphAt, paste, rf, commit, setNodes]);
+  }, [cm, nodes, edges, diagram.classDefs, diagram.legend, handleCloneNode, applyClass, applyShape, disconnectNode, removeNodes, reverseEdges, setEdgeKind, setEdgeColor, autoRoute, addNodeAt, addSubgraphAt, paste, rf, commit, setNodes]);
 
   // ── Change wrappers ───────────────────────────────────────────────────────
   const wrappedNodesChange: OnNodesChange<Node> = useCallback((changes: NodeChange<Node>[]) => {
@@ -665,6 +758,14 @@ function VisualEditorInner({ diagram, isDark, onChange, apiRef }: Props) {
       return { ...e, sourceHandle, targetHandle };
     });
   }, [nodes, edges]);
+
+  // ── Node boxes for edge routing (absolute coords) ──
+  const routeCtx = useMemo(() => {
+    const rects: Rect[] = nodes
+      .filter(n => n.type === 'serviceNode' && !n.hidden)
+      .map(n => { const p = getAbsPos(n, nodes); const sz = sizeOf(n); return { id: n.id, x: p.x, y: p.y, w: sz.w, h: sz.h }; });
+    return { rects, mode: routeMode };
+  }, [nodes, routeMode]);
 
   // ── Export / headless API ──────────────────────────────────────────────────
   const nodesInitialized = useNodesInitialized();
@@ -700,6 +801,7 @@ function VisualEditorInner({ diagram, isDark, onChange, apiRef }: Props) {
 
   return (
     <EditorContext.Provider value={ctx}>
+     <RouteContext.Provider value={routeCtx}>
       <div className="rf-wrap" style={{ width: '100%', height: '100%' }}>
         <MarkerDefs />
         <ReactFlow
@@ -709,7 +811,7 @@ function VisualEditorInner({ diagram, isDark, onChange, apiRef }: Props) {
           onConnect={handleConnect}
           onReconnect={handleReconnect}
           edgesReconnectable
-          reconnectRadius={14}
+          reconnectRadius={RECONNECT_RADIUS}
           connectionRadius={36}
           connectionMode={ConnectionMode.Loose}
           onNodeDragStop={handleNodeDragStop}
@@ -746,6 +848,9 @@ function VisualEditorInner({ diagram, isDark, onChange, apiRef }: Props) {
               <T onClick={() => rf.zoomOut({ duration: 200 })} title="Zoom out"><ZoomOut size={15} /></T>
               <T onClick={() => rf.fitView({ duration: 300, padding: 0.12 })} title="Fit view (F)"><Maximize2 size={15} /></T>
               <T active={snap} onClick={() => setSnap(s => !s)} title="Snap to grid (G)" testId="snap-toggle"><Grid3x3 size={15} /></T>
+              <T active={routeMode !== 'curved'} onClick={cycleRoute} title={`${ROUTE_LABEL[routeMode]} (E cycles)`} testId="route-mode">
+                {routeMode === 'orthogonal' ? <Route size={15} /> : <Spline size={15} />}
+              </T>
               {Sep(isDark)}
               <T onClick={deleteSelected} title="Delete selected (Del)"><Trash2 size={15} /></T>
               <T active={help} onClick={() => setHelp(h => !h)} title="Keyboard shortcuts (?)" testId="help-toggle"><HelpCircle size={15} /></T>
@@ -801,6 +906,7 @@ function VisualEditorInner({ diagram, isDark, onChange, apiRef }: Props) {
       </div>
 
       {cm && <ContextMenu x={cm.x} y={cm.y} entries={cmEntries} onClose={() => setCm(null)} isDark={isDark} />}
+     </RouteContext.Provider>
     </EditorContext.Provider>
   );
 }

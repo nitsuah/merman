@@ -4,6 +4,15 @@
 
 ### Added
 
+- Edge routing (`src/app/utils/routeEdge.ts`): curves that would cross another node are routed around node boxes (visibility grid + Dijkstra with a bend penalty, rounded corners); toolbar button / `E` cycles smart, orthogonal and curved, remembered per browser or forced with `#route=`. Exports use the routed paths.
+- `~~~` invisible links and `linkStyle` (indexed and `default`) are modelled instead of passed through: drawn, editable (edge menu colours, arrow type), re-indexed on edits, and exported (invisible links are not drawn).
+- `npm run test:e2e`: the browser checks that used to live outside the repo, plus routing, short-edge, `~~~`/`linkStyle` and real-Mermaid validity checks. Adds `mermaid` as a dev dependency for the validity check.
+- README: editor features, shortcuts and render CLI options.
+
+### Fixed
+
+- On very short edges the two reconnect grips overlapped (the target one covered the source one) and the empty label hit-area sat on top of both; the grips now move apart along the line and the label gets out of the way.
+
 - `FEATURES.md` and `ROADMAP.md`, written from the code; `promo/spots.json` (showcase standard) with screenshots in `docs/screenshots/`.
 - `.github/workflows/ci.yml` (typecheck, build, single-file build, `npm test` on every PR) and `.github/workflows/journeys.yml` with `tests/journeys/` (edit source and undo, direction and theme, export and unknown-line handling), soaked 15/15 in the pinned Playwright image. Failures file `bot:journey` issues. Adds `@playwright/test` 1.65.1 and `npm run test:journeys`.
 

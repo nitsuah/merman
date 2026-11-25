@@ -6,12 +6,16 @@
   - Priority: P3
 - [ ] Make `npm run smoke` portable (it writes `/tmp/merman-smoke.svg` and needs Chrome) and run it in the journeys image.
   - Priority: P3
-- [ ] First-class editing for `linkStyle` and `click` lines (kept verbatim today, reported as "not understood").
+- [ ] First-class editing for `click` lines (kept verbatim today). `linkStyle` and `~~~` are done (v4).
+  - Priority: P3
+- [ ] Run `npm run test:e2e` in CI (a job in the Playwright image, like journeys.yml). Needs a token with the `workflow` scope to push.
   - Priority: P3
 - [ ] Publish a hosted build (`netlify.toml` is ready; no site is created yet).
   - Priority: P3
 
 ## Done
+
+- [x] v4: edge routing around nodes, short-edge reconnect grips, `~~~` and `linkStyle` editing, `npm run test:e2e`, README usage section.
 
 - [x] Consolidate the Vite 8, TypeScript 7 and plugin-react 6 major upgrades (#12). Validated in `node:22` Docker: `npm ci`, `npm run typecheck`, `npm run build`, `npm run build:single`, `npm test`. `npm run smoke` needs Chrome, which the image lacks, so it was not run.
 - [x] Standards: ROADMAP.md, FEATURES.md, `promo/spots.json`, nightly journeys workflow and a CI workflow (typecheck, build, test).

@@ -12,7 +12,7 @@ Where merman goes next. Items link to [TASKS.md](./TASKS.md) when they are track
 
 ## Next: more of Mermaid
 
-- Flowchart syntax merman keeps but cannot draw (`linkStyle`, `click`, `accTitle`/`accDescr`) gets first-class editing, starting with `linkStyle` colours and `click` links.
+- Flowchart syntax merman keeps but cannot draw (`click`, `accTitle`/`accDescr`) gets first-class editing; `linkStyle` colours and `~~~` links are done.
 - Richer node and edge labels than plain text (Mermaid markdown strings).
 - A public hosted build so share links work without a local server. `netlify.toml` already builds `dist/`; no site is created yet.
 

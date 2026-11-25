@@ -28,7 +28,8 @@ export interface FlowSubgraph {
   parentId?: string;
 }
 
-export type LineStyle = 'solid' | 'dotted' | 'thick';
+/** `invisible` is Mermaid's `~~~`: laid out like a link but not drawn. */
+export type LineStyle = 'solid' | 'dotted' | 'thick' | 'invisible';
 
 /** Arrowhead drawn when arrowStart/arrowEnd is set: arrow (default), cross (x) or circle (o). */
 export type HeadKind = 'arrow' | 'cross' | 'circle';
@@ -47,6 +48,8 @@ export interface FlowEdge {
   length?: number;
   sourceHandle?: string;
   targetHandle?: string;
+  /** raw CSS from `linkStyle <index> ...` (e.g. `stroke:#f00,stroke-width:2px`) */
+  linkStyle?: string;
 }
 
 /** Stable key per edge: `source>target#n` (n = occurrence among same-direction pairs). */
@@ -96,6 +99,8 @@ export interface ParsedDiagram {
   classDefs: ClassDef[];
   /** `style id css` statements */
   styles?: { id: string; raw: string }[];
+  /** raw CSS from `linkStyle default ...` */
+  linkStyleDefault?: string;
   title?: string;
   /** className -> legend label (from `%% legend:` comment) */
   legend?: Record<string, string>;
@@ -245,10 +250,16 @@ function readPipeLabel(s: string, k: number): { label: string; end: number } | n
   return { label: decodeLabel(s.slice(k + 1, c).trim()), end: c + 1 };
 }
 
+const INVISIBLE_LINK_RE = /~{3,}/y;
+
 function parseLink(s: string, i: number): { link: LinkTok; end: number } | null {
   i = skipWs(s, i);
   let link: LinkTok | null = null;
   let j = i;
+
+  INVISIBLE_LINK_RE.lastIndex = i;
+  const inv = INVISIBLE_LINK_RE.exec(s);
+  if (inv) return { link: { lineStyle: 'invisible', length: Math.max(1, inv[0].length - 2), arrowStart: false, arrowEnd: false }, end: i + inv[0].length };
 
   TEXT_LINK_RE.lastIndex = i;
   let m = TEXT_LINK_RE.exec(s);
@@ -341,6 +352,7 @@ export function parseMermaid(text: string): ParsedDiagram {
   let ei = 0;
   let sawHeader = false;
   let anchor = 'start';
+  const linkStyles: { target: string; raw: string; anchor: string; scope?: string }[] = [];
   const pairCount = new Map<string, number>();
   const keep = (text: string, unknown = false, lineNo = 0) => {
     const p: PassLine = { text, after: anchor, scope: subgraphStack.at(-1) };
@@ -499,6 +511,10 @@ export function parseMermaid(text: string): ParsedDiagram {
         anchor = `style:${m[1]}`;
         continue;
       }
+      if ((m = /^linkStyle\s+(default|\d+(?:\s*,\s*\d+)*)\s+(.+?);?$/.exec(st))) {
+        linkStyles.push({ target: m[1], raw: m[2].trim(), anchor, scope: subgraphStack.at(-1) });
+        continue;
+      }
       if (/^(linkStyle|click|accTitle|accDescr)\b/.test(st)) {
         keep(st);
         continue;
@@ -514,6 +530,18 @@ export function parseMermaid(text: string): ParsedDiagram {
       keep(st, true, lineNo);
     }
   });
+
+  // linkStyle indices refer to links in source order, so apply them once all are read.
+  for (const ls of linkStyles) {
+    if (ls.target === 'default') { result.linkStyleDefault = ls.raw; continue; }
+    const idx = ls.target.split(',').map(x => Number(x.trim()));
+    if (idx.every(i => i < result.edges.length)) {
+      for (const i of idx) result.edges[i].linkStyle = ls.raw;
+    } else {
+      // out of range: Mermaid would reject it; keep the line as written
+      result.passthrough!.push({ text: `linkStyle ${ls.target} ${ls.raw}`, after: ls.anchor, scope: ls.scope });
+    }
+  }
 
   return result;
 }

@@ -129,17 +129,27 @@ export function buildSvg(nodes: Node[], edges: Edge[], root: ParentNode, opts: E
 
   const edgesSvg: string[] = [];
   const labelsSvg: string[] = [];
-  const usedMarkers = new Set<string>();
+  const usedMarkers = new Map<string, { head: string; color: string }>();
   for (const e of edges) {
     const pathEl = root.querySelector(`.react-flow__edge[data-id="${CSS.escape(e.id)}"] path.react-flow__edge-path`) as SVGPathElement | null;
     const d = pathEl?.getAttribute('d');
     if (!d) continue;
     const data = (e.data ?? {}) as { lineStyle?: string; arrowStart?: boolean; arrowEnd?: boolean; startHead?: string; endHead?: string };
-    const mk = (on?: boolean, head?: string) => { if (!on) return ''; const id = `m-${head ?? 'arrow'}`; usedMarkers.add(id); return id; };
+    if (data.lineStyle === 'invisible') continue; // `~~~`: Mermaid draws nothing
+    const st = (e.style ?? {}) as { stroke?: string; strokeWidth?: number | string; strokeDasharray?: string };
+    const color = st.stroke && st.stroke !== '#6b7280' ? st.stroke : C.edge;
+    // markers are per colour so a red link gets a red arrowhead
+    const mk = (on?: boolean, head?: string) => {
+      if (!on) return '';
+      const id = `m-${head ?? 'arrow'}${color === C.edge ? '' : '-' + color.replace(/[^\w]/g, '')}`;
+      usedMarkers.set(id, { head: head ?? 'arrow', color });
+      return id;
+    };
     const ms = mk(data.arrowStart, data.startHead), me = mk(data.arrowEnd, data.endHead);
-    const width = data.lineStyle === 'thick' ? 3 : 1.5;
-    const dash = data.lineStyle === 'dotted' ? ' stroke-dasharray="6 4"' : '';
-    edgesSvg.push(`<path d="${d}" fill="none" stroke="${C.edge}" stroke-width="${width}"${dash}${ms ? ` marker-start="url(#${ms})"` : ''}${me ? ` marker-end="url(#${me})"` : ''}/>`);
+    const width = st.strokeWidth ?? (data.lineStyle === 'thick' ? 3 : 1.5);
+    const dashV = st.strokeDasharray ?? (data.lineStyle === 'dotted' ? '6 4' : undefined);
+    const dash = dashV ? ` stroke-dasharray="${esc(String(dashV))}"` : '';
+    edgesSvg.push(`<path d="${d}" fill="none" stroke="${esc(color)}" stroke-width="${width}"${dash}${ms ? ` marker-start="url(#${ms})"` : ''}${me ? ` marker-end="url(#${me})"` : ''}/>`);
     try {
       const b = pathEl!.getBBox(); grow(b.x, b.y, b.width, b.height);
     } catch { /* not rendered */ }
@@ -160,12 +170,13 @@ export function buildSvg(nodes: Node[], edges: Edge[], root: ParentNode, opts: E
   if (!isFinite(minX)) { minX = 0; minY = 0; maxX = 100; maxY = 100; }
   const vx = Math.floor(minX - pad), vy = Math.floor(minY - pad);
   const vw = Math.ceil(maxX - minX + pad * 2), vh = Math.ceil(maxY - minY + pad * 2);
-  const markerDefs: Record<string, string> = {
-    'm-arrow': `<marker id="m-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="${C.edge}"/></marker>`,
-    'm-cross': `<marker id="m-cross" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M1,1L9,9M9,1L1,9" stroke="${C.edge}" stroke-width="2"/></marker>`,
-    'm-circle': `<marker id="m-circle" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><circle cx="5" cy="5" r="4" fill="${C.bg}" stroke="${C.edge}" stroke-width="1.5"/></marker>`,
+  const markerDef = (id: string, head: string, col: string) => {
+    const c = esc(col);
+    if (head === 'cross') return `<marker id="${id}" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse"><path d="M1,1L9,9M9,1L1,9" stroke="${c}" stroke-width="2"/></marker>`;
+    if (head === 'circle') return `<marker id="${id}" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><circle cx="5" cy="5" r="4" fill="${C.bg}" stroke="${c}" stroke-width="1.5"/></marker>`;
+    return `<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="${c}"/></marker>`;
   };
-  const defs = [...usedMarkers].map(m => markerDefs[m]).join('');
+  const defs = [...usedMarkers].map(([id, m]) => markerDef(id, m.head, m.color)).join('');
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${vx} ${vy} ${vw} ${vh}" width="${vw}" height="${vh}" font-family="${FONT}">` +
     (defs ? `<defs>${defs}</defs>` : '') +
     (opts.background !== false ? `<rect x="${vx}" y="${vy}" width="${vw}" height="${vh}" fill="${C.bg}"/>` : '') +

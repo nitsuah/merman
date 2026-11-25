@@ -102,15 +102,52 @@ export const markerFor = (on: boolean, head: HeadKind = 'arrow', color = '#6b728
   : head === 'circle' ? 'merman-circle'
   : { type: MarkerType.ArrowClosed, color, width: 14, height: 14 };
 
-export function edgeVisual(lineStyle: LineStyle) {
+/** The parts of a Mermaid `linkStyle` CSS string merman draws. */
+export function parseLinkStyle(raw?: string): { stroke?: string; strokeWidth?: number; strokeDasharray?: string } {
+  const out: { stroke?: string; strokeWidth?: number; strokeDasharray?: string } = {};
+  for (const part of (raw ?? '').split(/,(?![^(]*\))/)) {
+    const i = part.indexOf(':'); if (i < 0) continue;
+    const k = part.slice(0, i).trim(), v = part.slice(i + 1).trim().replace(/;$/, '');
+    if (k === 'stroke') out.stroke = v;
+    else if (k === 'stroke-width') { const n = parseFloat(v); if (n > 0) out.strokeWidth = n; }
+    else if (k === 'stroke-dasharray') out.strokeDasharray = v.replace(/,/g, ' ');
+  }
+  return out;
+}
+
+/** Set (or with value undefined, remove) one property in a linkStyle CSS string. */
+export function setLinkStyleProp(raw: string | undefined, key: string, value: string | undefined): string | undefined {
+  const parts = (raw ?? '').split(/,(?![^(]*\))/).map(p => p.trim()).filter(Boolean)
+    .filter(p => p.slice(0, p.indexOf(':')).trim() !== key);
+  if (value) parts.unshift(`${key}:${value}`);
+  return parts.length ? parts.join(',') : undefined;
+}
+
+export const DEFAULT_EDGE_COLOR = '#6b7280';
+
+export function edgeVisual(lineStyle: LineStyle, linkStyle?: string, defaultStyle?: string) {
+  const css = { ...parseLinkStyle(defaultStyle), ...parseLinkStyle(linkStyle) };
+  if (lineStyle === 'invisible') {
+    // Mermaid draws nothing; the editor shows a faint guide so it can be selected and edited
+    return { stroke: '#9ca3af', strokeWidth: 1, strokeDasharray: '2 5', opacity: 0.55 };
+  }
   return {
-    stroke: '#6b7280',
-    strokeWidth: lineStyle === 'thick' ? 3 : 1.5,
-    strokeDasharray: lineStyle === 'dotted' ? '6 4' : undefined,
+    stroke: css.stroke ?? DEFAULT_EDGE_COLOR,
+    strokeWidth: css.strokeWidth ?? (lineStyle === 'thick' ? 3 : 1.5),
+    strokeDasharray: css.strokeDasharray ?? (lineStyle === 'dotted' ? '6 4' : undefined),
   };
 }
 
-export function toRfEdge(e: FlowEdge): Edge {
+export function edgeMarkers(d: { lineStyle: LineStyle; arrowStart: boolean; arrowEnd: boolean; startHead?: HeadKind; endHead?: HeadKind; linkStyle?: string }, defaultStyle?: string) {
+  const invisible = d.lineStyle === 'invisible';
+  const color = edgeVisual(d.lineStyle, d.linkStyle, defaultStyle).stroke;
+  return {
+    markerStart: markerFor(!invisible && d.arrowStart, d.startHead, color),
+    markerEnd: markerFor(!invisible && d.arrowEnd, d.endHead, color),
+  };
+}
+
+export function toRfEdge(e: FlowEdge, defaultStyle?: string): Edge {
   return {
     id: e.id,
     source: e.source,
@@ -123,11 +160,10 @@ export function toRfEdge(e: FlowEdge): Edge {
     data: {
       lineStyle: e.lineStyle, arrowStart: e.arrowStart, arrowEnd: e.arrowEnd,
       startHead: e.startHead, endHead: e.endHead, length: e.length,
-      label: e.label, manualHandles: !!e.sourceHandle,
+      label: e.label, manualHandles: !!e.sourceHandle, linkStyle: e.linkStyle,
     },
-    style: edgeVisual(e.lineStyle),
-    markerStart: markerFor(e.arrowStart, e.startHead),
-    markerEnd: markerFor(e.arrowEnd, e.endHead),
+    style: edgeVisual(e.lineStyle, e.linkStyle, defaultStyle),
+    ...edgeMarkers(e, defaultStyle),
   } as Edge;
 }
 
@@ -259,7 +295,7 @@ export function diagramToFlow(diagram: ParsedDiagram): { nodes: Node[]; edges: E
   const keys = edgeKeys(diagram.edges);
   const rfEdges = diagram.edges.map((e, i) => {
     const h = handles[keys[i]] ?? handles[String(i)]; // numeric = legacy v2 layout
-    return toRfEdge(h ? { ...e, sourceHandle: h[0], targetHandle: h[1] } : e);
+    return toRfEdge(h ? { ...e, sourceHandle: h[0], targetHandle: h[1] } : e, diagram.linkStyleDefault);
   });
   return { nodes: rfNodes, edges: rfEdges };
 }
@@ -302,7 +338,7 @@ export function flowToDiagram(rfNodes: Node[], rfEdges: Edge[], original: Parsed
   const edges: FlowEdge[] = rfEdges.map((e, i) => {
     const d = (e.data ?? {}) as {
       lineStyle?: LineStyle; arrowStart?: boolean; arrowEnd?: boolean; manualHandles?: boolean;
-      startHead?: HeadKind; endHead?: HeadKind; length?: number;
+      startHead?: HeadKind; endHead?: HeadKind; length?: number; linkStyle?: string;
     };
     if (d.manualHandles && e.sourceHandle && e.targetHandle) layout.e![keys[i]] = [e.sourceHandle, e.targetHandle];
     const fe: FlowEdge = {
@@ -317,6 +353,8 @@ export function flowToDiagram(rfNodes: Node[], rfEdges: Edge[], original: Parsed
     if (d.startHead && d.startHead !== 'arrow') fe.startHead = d.startHead;
     if (d.endHead && d.endHead !== 'arrow') fe.endHead = d.endHead;
     if (d.length && d.length > 1) fe.length = d.length;
+    if (d.linkStyle) fe.linkStyle = d.linkStyle;
+    if (fe.lineStyle === 'invisible') { fe.arrowStart = false; fe.arrowEnd = false; delete fe.label; }
     return fe;
   });
   if (!Object.keys(layout.e!).length) delete layout.e;
