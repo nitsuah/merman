@@ -6,6 +6,7 @@
 
 - Edge routing (`src/app/utils/routeEdge.ts`): curves that would cross another node are routed around node boxes (visibility grid + Dijkstra with a bend penalty, rounded corners); toolbar button / `E` cycles smart, orthogonal and curved, remembered per browser or forced with `#route=`. Exports use the routed paths.
 - `~~~` invisible links and `linkStyle` (indexed and `default`) are modelled instead of passed through: drawn, editable (edge menu colours, arrow type), re-indexed on edits, and exported (invisible links are not drawn).
+- Unit tests for routeEdge geometry (`tests/unit/route-geometry.test.ts`): `polylineLength`, `simplify`, `pointAt`, `roundedPath`, `sampleBezier`.
 - `npm run test:e2e`: the browser checks that used to live outside the repo, plus routing, short-edge, `~~~`/`linkStyle` and real-Mermaid validity checks. Adds `mermaid` as a dev dependency for the validity check.
 - README: editor features, shortcuts and render CLI options.
 
