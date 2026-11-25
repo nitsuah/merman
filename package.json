@@ -10,7 +10,8 @@
     "render": "node scripts/render.mjs",
     "test": "tsx test-roundtrip.ts",
     "smoke": "node scripts/render.mjs fixtures/app-map.mmd /tmp/merman-smoke.svg",
-    "typecheck": "tsc --noEmit -p ."
+    "typecheck": "tsc --noEmit -p .",
+    "test:journeys": "playwright test -c playwright.journeys.config.ts"
   },
   "dependencies": {
     "@dagrejs/dagre": "^3.0.0",
@@ -20,6 +21,7 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@playwright/test": "1.65.1",
     "@tailwindcss/vite": "4.3.5",
     "@types/node": "^26.6.6",
     "@types/react": "^19.3.0",

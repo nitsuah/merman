@@ -1,5 +1,18 @@
 # Tasks
 
+## Todo
+
+- [ ] Tidy the Figma Make leftovers: fill in or delete `guidelines/Guidelines.md`, drop the `figma:asset` resolver and the Make comment from `vite.config.ts`, and remove the stale `pnpm.overrides` Vite 6.4.6 pin from `package.json` (the project builds on Vite 8.3.8).
+  - Priority: P3
+- [ ] Make `npm run smoke` portable (it writes `/tmp/merman-smoke.svg` and needs Chrome) and run it in the journeys image.
+  - Priority: P3
+- [ ] First-class editing for `linkStyle` and `click` lines (kept verbatim today, reported as "not understood").
+  - Priority: P3
+- [ ] Publish a hosted build (`netlify.toml` is ready; no site is created yet).
+  - Priority: P3
+
 ## Done
 
 - [x] Consolidate the Vite 8, TypeScript 7 and plugin-react 6 major upgrades (#12). Validated in `node:22` Docker: `npm ci`, `npm run typecheck`, `npm run build`, `npm run build:single`, `npm test`. `npm run smoke` needs Chrome, which the image lacks, so it was not run.
+- [x] Standards: ROADMAP.md, FEATURES.md, `promo/spots.json`, nightly journeys workflow and a CI workflow (typecheck, build, test).
+  - Done 2026-11-25.
