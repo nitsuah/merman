@@ -244,9 +244,6 @@ check(!far.adjusted && far.source.x === 114 && far.target.x === 286, 'long edge 
 
 for (const f of process.argv.slice(2)) roundTrip(f, readFileSync(f, 'utf8'));
 
-console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL PASSED');
-process.exit(failures ? 1 : 0);
-
 // Passthrough anchoring: unknown statements and comments keep their text, anchor and scope
 const kept = [
   'flowchart LR',
