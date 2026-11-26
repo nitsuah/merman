@@ -4,6 +4,7 @@
 
 ### Added
 
+- Unit tests for `routeEdge` mode decisions, `polylineHits`, `routeOrthogonal` and `reconnectAnchors` (#28).
 - Unit tests for `diagramToFlow` edge-style parsing, visual defaults, node sizing, and direction helpers (#22).
 - Edge routing (`src/app/utils/routeEdge.ts`): curves that would cross another node are routed around node boxes (visibility grid + Dijkstra with a bend penalty, rounded corners); toolbar button / `E` cycles smart, orthogonal and curved, remembered per browser or forced with `#route=`. Exports use the routed paths.
 - `~~~` invisible links and `linkStyle` (indexed and `default`) are modelled instead of passed through: drawn, editable (edge menu colours, arrow type), re-indexed on edits, and exported (invisible links are not drawn).
