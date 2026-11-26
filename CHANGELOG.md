@@ -4,7 +4,6 @@
 
 ### Added
 
-- Unit tests for `retargetLayout` direction changes (#29).
 - Unit tests for `diagramToFlow` edge-style parsing, visual defaults, node sizing, and direction helpers (#22).
 - Edge routing (`src/app/utils/routeEdge.ts`): curves that would cross another node are routed around node boxes (visibility grid + Dijkstra with a bend penalty, rounded corners); toolbar button / `E` cycles smart, orthogonal and curved, remembered per browser or forced with `#route=`. Exports use the routed paths.
 - `~~~` invisible links and `linkStyle` (indexed and `default`) are modelled instead of passed through: drawn, editable (edge menu colours, arrow type), re-indexed on edits, and exported (invisible links are not drawn).
@@ -17,6 +16,7 @@
 - On very short edges the two reconnect grips overlapped (the target one covered the source one) and the empty label hit-area sat on top of both; the grips now move apart along the line and the label gets out of the way.
 
 - `FEATURES.md` and `ROADMAP.md`, written from the code; `promo/spots.json` (showcase standard) with screenshots in `docs/screenshots/`.
+- Unit tests for `retargetLayout` direction changes (#29).
 - `.github/workflows/ci.yml` (typecheck, build, single-file build, `npm test` on every PR) and `.github/workflows/journeys.yml` with `tests/journeys/` (edit source and undo, direction and theme, export and unknown-line handling), soaked 15/15 in the pinned Playwright image. Failures file `bot:journey` issues. Adds `@playwright/test` 1.65.1 and `npm run test:journeys`.
 
 ### Changed
