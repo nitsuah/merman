@@ -4,6 +4,7 @@
 
 ### Added
 
+- Round-trip checks for `sampleBezier` endpoints and determinism, and `polylineHits` boundary and padding behaviour (#34).
 - Unit tests for `retargetLayout` direction changes (#29).
 - Unit tests for `diagramToFlow` edge-style parsing, visual defaults, node sizing, and direction helpers (#22).
 - Edge routing (`src/app/utils/routeEdge.ts`): curves that would cross another node are routed around node boxes (visibility grid + Dijkstra with a bend penalty, rounded corners); toolbar button / `E` cycles smart, orthogonal and curved, remembered per browser or forced with `#route=`. Exports use the routed paths.

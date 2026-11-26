@@ -222,7 +222,9 @@ const boundaryRect: Rect = { id: 'boundary', x: 10, y: 10, w: 20, h: 20 };
 check(!polylineHits([{ x: 10, y: 10 }, { x: 10, y: 30 }], [boundaryRect], 0), 'rectangle edge is not inside (strict boundary)');
 check(!polylineHits([{ x: 10, y: 10 }, { x: 30, y: 10 }], [boundaryRect], 0), 'rectangle top edge is not inside (strict boundary)');
 check(polylineHits([{ x: 9, y: 20 }, { x: 31, y: 20 }], [boundaryRect], 0), 'segment crossing rectangle interior is detected');
-check(polylineHits([{ x: 9, y: 20 }, { x: 31, y: 20 }], [boundaryRect], 2), 'padding inflates rectangle for collision checks');
+const padOnly = [{ x: 9, y: 9 }, { x: 31, y: 9 }]; // 1px above the rect, inside a 2px pad
+check(!polylineHits(padOnly, [boundaryRect], 0), 'segment just outside the rectangle misses without padding');
+check(polylineHits(padOnly, [boundaryRect], 2), 'padding inflates rectangle for collision checks');
 const boxes: Rect[] = [{ id: 'A', x: 0, y: 0, w: 100, h: 40 }, { id: 'B', x: 400, y: 0, w: 100, h: 40 }, { id: 'M', x: 200, y: -20, w: 100, h: 80 }];
 const blocked = routeEdge({ x: 100, y: 20 }, 'right', { x: 400, y: 20 }, 'left', boxes, ['A', 'B'], 'smart');
 check(blocked.kind === 'orthogonal', 'smart routing detours when a node is in the way');
