@@ -4,7 +4,6 @@
 
 ### Added
 
-- Unit tests for `routeEdge` mode decisions, `polylineHits`, `routeOrthogonal` and `reconnectAnchors` (#28).
 - Unit tests for `diagramToFlow` edge-style parsing, visual defaults, node sizing, and direction helpers (#22).
 - Edge routing (`src/app/utils/routeEdge.ts`): curves that would cross another node are routed around node boxes (visibility grid + Dijkstra with a bend penalty, rounded corners); toolbar button / `E` cycles smart, orthogonal and curved, remembered per browser or forced with `#route=`. Exports use the routed paths.
 - `~~~` invisible links and `linkStyle` (indexed and `default`) are modelled instead of passed through: drawn, editable (edge menu colours, arrow type), re-indexed on edits, and exported (invisible links are not drawn).
@@ -13,6 +12,7 @@
 - README: editor features, shortcuts and render CLI options.
 
 ### Fixed
+- Unit tests for `routeEdge` mode decisions, `polylineHits`, `routeOrthogonal` and `reconnectAnchors` (#28).
 
 - On very short edges the two reconnect grips overlapped (the target one covered the source one) and the empty label hit-area sat on top of both; the grips now move apart along the line and the label gets out of the way.
 
