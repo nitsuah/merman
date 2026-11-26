@@ -231,5 +231,52 @@ check(!far.adjusted && far.source.x === 114 && far.target.x === 286, 'long edge 
 
 for (const f of process.argv.slice(2)) roundTrip(f, readFileSync(f, 'utf8'));
 
+// Passthrough anchoring: unknown statements and comments keep their text, anchor and scope
+const kept = [
+  'flowchart LR',
+  '    %% before nodes',
+  '    A["a"]',
+  '    %% after node',
+  '    click A "http://x" "tip"',
+  '    subgraph S["Group"]',
+  '        %% inside, before node',
+  '        B',
+  '        accTitle: inside after node',
+  '        C',
+  '        B --> C',
+  '        %% inside, after edge',
+  '    end',
+  '    %% before edge',
+  '    A --> B',
+  '    %% after edge',
+  '    unknownStatement foo:::bar ~> baz',
+].join('\n');
+const anchors = (d: ParsedDiagram) => (d.passthrough ?? []).map(p => `${p.text}|${p.after}|${p.scope ?? ''}`).sort();
+const k1 = parseMermaid(kept);
+const kOut = serializeMermaid(k1);
+const k2 = parseMermaid(kOut);
+const expected = [
+  '%% before nodes|header|',
+  '%% after node|node:A|',
+  'click A "http://x" "tip"|node:A|',
+  '%% inside, before node|sg:S|S',
+  'accTitle: inside after node|node:B|S',
+  '%% inside, after edge|edge:B>C#0|S',
+  '%% before edge|end:S|',
+  '%% after edge|edge:A>B#0|',
+  'unknownStatement foo:::bar ~> baz|edge:A>B#0|',
+].sort();
+check(JSON.stringify(anchors(k1)) === JSON.stringify(expected), `passthrough: anchors on first parse ${JSON.stringify(anchors(k1))}`);
+// Known limit: the serializer writes all edges in one top-level block, so a line anchored to an edge
+// declared inside a subgraph follows that edge out: it keeps its anchor but loses its scope.
+const afterTrip = expected.map(e => e === '%% inside, after edge|edge:B>C#0|S' ? '%% inside, after edge|edge:B>C#0|' : e).sort();
+check(JSON.stringify(anchors(k2)) === JSON.stringify(afterTrip), `passthrough: anchors after round trip ${JSON.stringify(anchors(k2))}`);
+check(JSON.stringify(anchors(parseMermaid(serializeMermaid(k2)))) === JSON.stringify(afterTrip), 'passthrough: anchors stay put on a second round trip');
+for (const line of expected.map(e => e.split('|')[0])) check(kOut.split('\n').filter(l => l.trim() === line).length === 1, `passthrough: emitted verbatim exactly once: ${line}`);
+const inSub = kOut.slice(kOut.indexOf('subgraph S'), kOut.indexOf('\n    end'));
+check(['%% inside, before node', 'accTitle: inside after node'].every(t => inSub.includes(t)), 'passthrough: node and header lines stay inside the subgraph');
+check(/B --> C\r?\n {4}%% inside, after edge\r?\n/.test(kOut),'passthrough: an edge-anchored line stays right after its edge');
+check(serializeMermaid(k2) === kOut, 'passthrough: serializer is idempotent');
+
 console.log(failures ? `\n${failures} FAILURE(S)` : '\nALL PASSED');
 process.exit(failures ? 1 : 0);
