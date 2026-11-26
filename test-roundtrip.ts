@@ -5,7 +5,7 @@ import { serializeMermaid } from './src/app/utils/serializeMermaid';
 import { diagramToFlow } from './src/app/utils/diagramToFlow';
 import { retargetLayout } from './src/app/utils/retargetLayout';
 import { flowToDiagram, setLinkStyleProp } from './src/app/utils/diagramToFlow';
-import { routeEdge, routeOrthogonal, polylineHits, reconnectAnchors, type Rect } from './src/app/utils/routeEdge';
+import { routeEdge, routeOrthogonal, polylineHits, reconnectAnchors, sampleBezier, type Rect } from './src/app/utils/routeEdge';
 
 let failures = 0;
 const check = (cond: boolean, msg: string) => { if (!cond) { failures++; console.log('  FAIL', msg); } };
@@ -212,6 +212,17 @@ const mOut = serializeMermaid(flowToDiagram(mf.nodes, mf.edges, mixed));
 check(mOut.includes('A ~~~ B') && mOut.includes('linkStyle 1 stroke:#0f0'), 'invisible + linkStyle through the canvas model');
 
 // 11. Edge routing
+const bezierStart = { x: 100, y: 20 }, bezierEnd = { x: 400, y: 60 };
+const bezier = sampleBezier(bezierStart, 'right', bezierEnd, 'left');
+check(bezier.length === 33, `Bezier default sample count (${bezier.length})`);
+check(bezier[0].x === bezierStart.x && bezier[0].y === bezierStart.y, 'Bezier starts at source');
+check(bezier.at(-1)?.x === bezierEnd.x && bezier.at(-1)?.y === bezierEnd.y, 'Bezier ends at target');
+check(JSON.stringify(bezier) === JSON.stringify(sampleBezier(bezierStart, 'right', bezierEnd, 'left')), 'Bezier sampling is deterministic');
+const boundaryRect: Rect = { id: 'boundary', x: 10, y: 10, w: 20, h: 20 };
+check(!polylineHits([{ x: 10, y: 10 }, { x: 10, y: 30 }], [boundaryRect], 0), 'rectangle edge is not inside (strict boundary)');
+check(!polylineHits([{ x: 10, y: 10 }, { x: 30, y: 10 }], [boundaryRect], 0), 'rectangle top edge is not inside (strict boundary)');
+check(polylineHits([{ x: 9, y: 20 }, { x: 31, y: 20 }], [boundaryRect], 0), 'segment crossing rectangle interior is detected');
+check(polylineHits([{ x: 9, y: 20 }, { x: 31, y: 20 }], [boundaryRect], 2), 'padding inflates rectangle for collision checks');
 const boxes: Rect[] = [{ id: 'A', x: 0, y: 0, w: 100, h: 40 }, { id: 'B', x: 400, y: 0, w: 100, h: 40 }, { id: 'M', x: 200, y: -20, w: 100, h: 80 }];
 const blocked = routeEdge({ x: 100, y: 20 }, 'right', { x: 400, y: 20 }, 'left', boxes, ['A', 'B'], 'smart');
 check(blocked.kind === 'orthogonal', 'smart routing detours when a node is in the way');
