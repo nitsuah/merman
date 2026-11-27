@@ -4,6 +4,7 @@
 
 ### Added
 
+- CI: pull requests now run the shared risk guard check (`.github/workflows/risk-guard.yml`) (#46).
 - Unit tests for `buildSvg` XML escaping and nested subgraph positions (#38).
 - Unit tests for `buildSvg` standalone export bounds and empty-diagram fallback (#38).
 - Regression tests for passthrough-line anchoring and serializer idempotence (#35).
