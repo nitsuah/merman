@@ -12,6 +12,14 @@
   - Priority: P3
 - [ ] Publish a hosted build (`netlify.toml` is ready; no site is created yet).
   - Priority: P3
+- [ ] Stop routed edges from sharing the same corridor when they would overlap.
+  - Priority: P3
+- [ ] Make reconnect grips on very short edges large enough to grab easily (they no longer overlap, but they are still small).
+  - Priority: P3
+- [ ] Let the editor set the colour of `--x` / `--o` arrowheads (not only the stroke).
+  - Priority: P3
+- [ ] Add a CLI flag to `npm run render` to pick the edge routing mode (around nodes / always right-angled / curves).
+  - Priority: P3
 
 ## Done
 
