@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- CI: nightly journeys use the shared kit revision that runs tests and issue filing in separate jobs (nitsuah/.github#466).
+
 ### Added
 
 - CI: pull requests now run the shared risk guard check (`.github/workflows/risk-guard.yml`) (#46).
