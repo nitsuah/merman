@@ -94,4 +94,30 @@ describe('reconnectAnchors', () => {
     assert.ok(a.r >= 4 && a.r <= 12);
     assert.ok(Math.hypot(a.source.x - a.target.x, a.source.y - a.target.y) >= 2 * a.r - 1e-9);
   });
+
+  it('overlapping anchors on very short route: adjusted true, finite coords, separated', () => {
+    // Very short horizontal edge: source and target only 8px apart, radius 12
+    const end: Pt = { x: 8, y: 0 };
+    const a = reconnectAnchors(S, 'right', end, 'left', [S, end], 12);
+    assert.equal(a.adjusted, true);
+    // finite coordinates (no NaN/Infinity)
+    assert.ok(Number.isFinite(a.source.x) && Number.isFinite(a.source.y));
+    assert.ok(Number.isFinite(a.target.x) && Number.isFinite(a.target.y));
+    // anchors separated by at least 2 * r
+    const dist = Math.hypot(a.source.x - a.target.x, a.source.y - a.target.y);
+    assert.ok(dist >= 2 * a.r - 1e-9);
+    // radius reduced but not below minimum
+    assert.ok(a.r >= 4 && a.r <= 12);
+  });
+
+  it('non-overlap route preserves original anchor offsets (adjusted false)', () => {
+    // Edge long enough that default anchors don't overlap: 100px apart, radius 12
+    // Default anchors would be at x=12 and x=88, distance = 76 >= 2*12+2=26
+    const end: Pt = { x: 100, y: 0 };
+    const a = reconnectAnchors(S, 'right', end, 'left', [S, end], 12);
+    assert.equal(a.adjusted, false);
+    assert.equal(a.r, 12);
+    assert.deepEqual(a.source, { x: 12, y: 0 });
+    assert.deepEqual(a.target, { x: 88, y: 0 });
+  });
 });
