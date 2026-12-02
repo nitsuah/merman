@@ -9,16 +9,23 @@ import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { resolve, dirname, extname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execSync } from 'node:child_process';
+import { ROUTES, routeHash } from './render-args.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(`--${name}`);
 const opt = (name, def) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : def; };
-const positional = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && ['--scale', '--html', '--chrome', '--timeout'].includes(args[i - 1])));
+const positional = args.filter((a, i) => !a.startsWith('--') && !(i > 0 && ['--scale', '--html', '--chrome', '--timeout', '--route'].includes(args[i - 1])));
 const [input, output] = positional;
 
 if (!input || !output || !/\.(svg|png)$/i.test(output)) {
-  console.error('usage: npm run render -- <in.mmd|-> <out.svg|out.png> [--dark] [--scale 2] [--chrome PATH] [--html dist-single/index.html]');
+  console.error('usage: npm run render -- <in.mmd|-> <out.svg|out.png> [--dark] [--scale 2] [--chrome PATH] [--html dist-single/index.html] [--route smart|orthogonal|curved]');
+  process.exit(2);
+}
+
+const route = routeHash(args);
+if (route === null) {
+  console.error(`[merman] --route must be one of: ${ROUTES.join(', ')}`);
   process.exit(2);
 }
 
@@ -62,7 +69,7 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   if (flag('dark')) await page.addInitScript(() => { try { localStorage.setItem('infra-theme', 'dark'); } catch {} });
   const b64 = Buffer.from(source, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  await page.goto(`${pathToFileURL(html).href}#mmd=${b64}`);
+  await page.goto(`${pathToFileURL(html).href}#mmd=${b64}${route}`);
   await page.waitForFunction(() => window.merman?.ready(), null, { timeout: Number(opt('timeout', 20000)) });
 
   const unknown = await page.evaluate(() => window.merman.unknown());
