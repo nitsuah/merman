@@ -550,7 +550,19 @@ export function parseMermaid(text: string): ParsedDiagram {
 
 export function parseClassDefStyles(rawStyles: string): Record<string, string> {
   const css: Record<string, string> = {};
-  const parts = rawStyles.split(/,(?![^(]*\))/);
+  const parts: string[] = [];
+  let depth = 0;
+  let last = 0;
+  for (let i = 0; i < rawStyles.length; i++) {
+    const ch = rawStyles[i];
+    if (ch === '(') depth++;
+    else if (ch === ')') depth--;
+    else if (ch === ',' && depth === 0) {
+      parts.push(rawStyles.slice(last, i));
+      last = i + 1;
+    }
+  }
+  parts.push(rawStyles.slice(last));
   let isDashed = false;
   for (const part of parts) {
     const colonIdx = part.indexOf(':');
