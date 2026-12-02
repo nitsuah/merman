@@ -71,6 +71,12 @@ describe('parseClassDefStyles', () => {
     });
   });
 
+  it('does not split commas inside nested CSS functions', () => {
+    assert.deepEqual(parseClassDefStyles('fill:var(--node-fill, rgb(1, 2, 3)),stroke:#333'), {
+      backgroundColor: 'var(--node-fill, rgb(1, 2, 3))', borderColor: '#333',
+    });
+  });
+
   it('ignores unknown keys, parts without a colon, and empty input', () => {
     assert.deepEqual(parseClassDefStyles('opacity:0.5,junk,fill:red'), { backgroundColor: 'red' });
     assert.deepEqual(parseClassDefStyles(''), {});
