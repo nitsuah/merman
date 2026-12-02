@@ -48,6 +48,7 @@ Uses merman's own look via headless Chrome (`playwright-core`, no browser downlo
 npm run render -- in.mmd out.svg
 npm run render -- in.mmd out.png -- --scale 2 --dark
 cat in.mmd | npm run render -- - out.svg
+npm run render -- in.mmd out.svg --route orthogonal
 ```
 
 Chrome is found at common paths, or set `MERMAN_CHROME=/path/to/chrome`. Options: `--dark`, `--scale N` (PNG), `--chrome PATH`, `--html FILE` (defaults to `dist-single/index.html`, built on demand), `--timeout MS`. Unknown lines are reported on stderr and kept out of the drawing; edges are routed the same way as in the editor (smart mode).
