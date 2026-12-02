@@ -69,7 +69,7 @@ try {
   page.on('pageerror', e => errors.push(e.message));
   if (flag('dark')) await page.addInitScript(() => { try { localStorage.setItem('infra-theme', 'dark'); } catch {} });
   const b64 = Buffer.from(source, 'utf8').toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  await page.goto(`${pathToFileURL(html).href}#mmd=${b64}`);
+  await page.goto(`${pathToFileURL(html).href}#mmd=${b64}${route}`);
   await page.waitForFunction(() => window.merman?.ready(), null, { timeout: Number(opt('timeout', 20000)) });
 
   const unknown = await page.evaluate(() => window.merman.unknown());
