@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Deps: `@xyflow/react` 13. The visual editor uses the v13 node changeset API and `forceColorMode` (#64, #66).
+
 - CI: nightly journeys pin moved to nitsuah/.github#472: if the report upload fails, no issues are filed or closed.
 
 - CI: nightly journeys use the shared kit revision that runs tests and issue filing in separate jobs (nitsuah/.github#466).
