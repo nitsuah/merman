@@ -7,7 +7,7 @@ import {
   type NodeTypes, type EdgeTypes, type OnConnect,
   type OnNodesChange, type OnEdgesChange,
   BaseEdge, EdgeLabelRenderer, getBezierPath,
-  type EdgeProps, type NodeChange, ConnectionMode, useNodesInitialized,
+  type EdgeProps, type NodeChangeset, ConnectionMode, useNodesInitialized,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import {
@@ -730,9 +730,9 @@ function VisualEditorInner({ diagram, isDark, onChange, apiRef }: Props) {
   }, [cm, nodes, edges, diagram.classDefs, diagram.legend, handleCloneNode, applyClass, applyShape, disconnectNode, removeNodes, reverseEdges, setEdgeKind, setEdgeColor, autoRoute, addNodeAt, addSubgraphAt, paste, rf, commit, setNodes]);
 
   // ── Change wrappers ───────────────────────────────────────────────────────
-  const wrappedNodesChange: OnNodesChange<Node> = useCallback((changes: NodeChange<Node>[]) => {
+  const wrappedNodesChange: OnNodesChange<Node> = useCallback((changes: NodeChangeset<Node>) => {
+    const resizeEnd = changes.toArray().some(c => c.type === 'dimensions' && 'resizing' in c && c.resizing === false);
     onNodesChange(changes);
-    const resizeEnd = changes.some(c => c.type === 'dimensions' && 'resizing' in c && c.resizing === false);
     if (resizeEnd) setTimeout(() => pushChange(rf.getNodes(), rf.getEdges()), 0);
   }, [onNodesChange, pushChange, rf]);
 
@@ -832,7 +832,7 @@ function VisualEditorInner({ diagram, isDark, onChange, apiRef }: Props) {
           deleteKeyCode={null}
           minZoom={0.1}
           style={{ background: canvasBg }}
-          colorMode={isDark ? 'dark' : 'light'}
+          forceColorMode={isDark ? 'dark' : 'light'}
         >
           <Background color={gridCol} gap={snap ? 16 : 24} size={snap ? 1.5 : 1} />
           <Controls showInteractive={false} style={{ background: panelBg, border: `1px solid ${panelBdr}`, borderRadius: 8 }} />

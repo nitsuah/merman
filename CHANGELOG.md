@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Deps: `@xyflow/react` 13. The visual editor uses the v13 node changeset API and `forceColorMode` (#64, #66).
 - CI: centralize PR and weekly full-history Semgrep/Gitleaks scans through the pinned shared security workflow.
 
 - CI: nightly journeys pin moved to nitsuah/.github#472: if the report upload fails, no issues are filed or closed.
