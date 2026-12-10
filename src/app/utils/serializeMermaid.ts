@@ -132,6 +132,14 @@ export function serializeMermaid(diagram: ParsedDiagram, opts: { layout?: boolea
   if (diagram.classDefs.length) lines.push('');
   for (const cd of diagram.classDefs) { lines.push(`    classDef ${cd.name} ${cd.rawStyles}`); emit(`classDef:${cd.name}`, '    '); }
 
+  if (diagram.clickHandlers?.length) {
+    lines.push('');
+    for (const ch of diagram.clickHandlers) {
+      const tooltip = ch.tooltip ? ` "${encodeLabel(ch.tooltip)}"` : '';
+      lines.push(`    click ${ch.targetId} "${encodeLabel(ch.url)}"${tooltip}`);
+    }
+  }
+
   const orphans = orphansByScope.get('') ?? [];
   if (orphans.length) {
     lines.push('');
