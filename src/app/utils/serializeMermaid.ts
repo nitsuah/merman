@@ -135,8 +135,10 @@ export function serializeMermaid(diagram: ParsedDiagram, opts: { layout?: boolea
   if (diagram.clickHandlers?.length) {
     lines.push('');
     for (const ch of diagram.clickHandlers) {
+      const idx = diagram.clickHandlers.indexOf(ch);
       const tooltip = ch.tooltip ? ` "${encodeLabel(ch.tooltip)}"` : '';
       lines.push(`    click ${ch.targetId} "${encodeLabel(ch.url)}"${tooltip}`);
+      emit(`click:${ch.targetId}#${idx}`, '    ');
     }
   }
 

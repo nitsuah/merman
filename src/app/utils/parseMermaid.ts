@@ -528,8 +528,9 @@ export function parseMermaid(text: string): ParsedDiagram {
         const url = m[2];
         const tooltip = m[3];
         if (!result.clickHandlers) result.clickHandlers = [];
+        const idx = result.clickHandlers.length;
         result.clickHandlers.push({ targetId, url, tooltip });
-        anchor = `node:${targetId}`;
+        anchor = `click:${targetId}#${idx}`;
         continue;
       }
       if (/^(linkStyle|accTitle|accDescr)\b/.test(st)) {
