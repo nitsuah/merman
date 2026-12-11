@@ -1,4 +1,4 @@
-import type { ParsedDiagram, FlowSubgraph, FlowNode, FlowEdge, PassLine } from './parseMermaid';
+import type { ParsedDiagram, FlowSubgraph, FlowNode, FlowEdge, PassLine, ClickHandler } from './parseMermaid';
 import { shapeDelims, edgeKeys } from './parseMermaid';
 
 const encodeLabel = (s: string) => s.replace(/"/g, '#quot;');
@@ -50,6 +50,14 @@ export function serializeMermaid(diagram: ParsedDiagram, opts: { layout?: boolea
   const subIds = new Set(diagram.subgraphs.map(s => s.id));
   const byAnchor = new Map<string, PassLine[]>();
   const orphansByScope = new Map<string, PassLine[]>();
+  // Build map of click handlers by their source anchor for emission at original position
+  const clicksByAnchor = new Map<string, ClickHandler[]>();
+  for (const ch of diagram.clickHandlers ?? []) {
+    if (ch.ownAnchor) present.add(ch.ownAnchor);
+    const anchor = ch.sourceAnchor ?? '';
+    if (!clicksByAnchor.has(anchor)) clicksByAnchor.set(anchor, []);
+    clicksByAnchor.get(anchor)!.push(ch);
+  }
   for (const p of diagram.passthrough ?? []) {
     if (present.has(p.after)) {
       if (!byAnchor.has(p.after)) byAnchor.set(p.after, []);
@@ -60,8 +68,18 @@ export function serializeMermaid(diagram: ParsedDiagram, opts: { layout?: boolea
       orphansByScope.get(scope)!.push(p);
     }
   }
+  const emittedClicks = new Set<ClickHandler>();
+  const emitClick = (ch: ClickHandler, pad: string) => {
+    if (emittedClicks.has(ch)) return;
+    emittedClicks.add(ch);
+    const tooltip = ch.tooltip ? ` "${encodeLabel(ch.tooltip)}"` : '';
+    lines.push(`${pad}click ${ch.targetId} "${encodeLabel(ch.url)}"${tooltip}`);
+    // Passthrough lines and further clicks that followed this one
+    if (ch.ownAnchor) emit(ch.ownAnchor, pad);
+  };
   const emit = (anchor: string, pad: string) => {
     for (const p of byAnchor.get(anchor) ?? []) lines.push(`${pad}${p.text}`);
+    for (const ch of clicksByAnchor.get(anchor) ?? []) emitClick(ch, pad);
   };
 
   // ── front matter, header ───────────────────────────────────────────────
@@ -131,6 +149,9 @@ export function serializeMermaid(diagram: ParsedDiagram, opts: { layout?: boolea
 
   if (diagram.classDefs.length) lines.push('');
   for (const cd of diagram.classDefs) { lines.push(`    classDef ${cd.name} ${cd.rawStyles}`); emit(`classDef:${cd.name}`, '    '); }
+
+  // A click with no anchor, or whose anchor was edited away, must not be lost
+  for (const ch of diagram.clickHandlers ?? []) emitClick(ch, '    ');
 
   const orphans = orphansByScope.get('') ?? [];
   if (orphans.length) {

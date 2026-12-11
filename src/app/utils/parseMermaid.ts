@@ -91,6 +91,16 @@ export interface UnknownLine {
   text: string;
 }
 
+export interface ClickHandler {
+  targetId: string;
+  url: string;
+  tooltip?: string;
+  /** anchor where this click statement appeared in the source (for re-emission at same position) */
+  sourceAnchor?: string;
+  /** anchor assigned to this click statement itself (for passthrough lines that follow it) */
+  ownAnchor?: string;
+}
+
 export interface ParsedDiagram {
   direction: string;
   nodes: FlowNode[];
@@ -109,6 +119,8 @@ export interface ParsedDiagram {
   passthrough?: PassLine[];
   /** statements we could not parse (subset of passthrough) */
   unknown?: UnknownLine[];
+  /** parsed click handlers */
+  clickHandlers?: ClickHandler[];
 }
 
 // ─── Shapes ──────────────────────────────────────────────────────────────────
@@ -515,7 +527,18 @@ export function parseMermaid(text: string): ParsedDiagram {
         linkStyles.push({ target: m[1], raw: m[2].trim(), anchor, scope: subgraphStack.at(-1) });
         continue;
       }
-      if (/^(linkStyle|click|accTitle|accDescr)\b/.test(st)) {
+      if ((m = /^click\s+([\w-]+)\s+"([^"]+)"(?:\s+"([^"]+)")?$/.exec(st))) {
+        const targetId = m[1];
+        const url = m[2];
+        const tooltip = m[3];
+        if (!result.clickHandlers) result.clickHandlers = [];
+        const idx = result.clickHandlers.length;
+        const ownAnchor = `click:${targetId}#${idx}`;
+        result.clickHandlers.push({ targetId, url, tooltip, sourceAnchor: anchor, ownAnchor });
+        anchor = ownAnchor;
+        continue;
+      }
+      if (/^(linkStyle|accTitle|accDescr)\b/.test(st)) {
         keep(st);
         continue;
       }
