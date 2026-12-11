@@ -206,7 +206,7 @@ export interface EdgeRoute {
   kind: 'bezier' | 'orthogonal';
   /** polyline approximating the drawn path (for anchors / hit tests) */
   points: Pt[];
-  /** SVG path for orthogonal routes; bezier paths come from React Flow */
+  /** SVG path for orthogonal routes and displaced beziers; plain bezier paths come from React Flow */
   path?: string;
   label?: Pt;
 }
@@ -233,6 +233,29 @@ function corridorsOverlap(a: Pt[], b: Pt[]): boolean {
   return false;
 }
 
+/**
+ * A bezier bowed sideways off the straight line, for an edge whose orthogonal route would
+ * share a corridor with another edge. `rank` (1 = first overlap) alternates the side and
+ * widens the bow so each further parallel edge lands on its own track. Points, path and
+ * label all describe the same curve.
+ */
+function displacedBezier(s: Pt, sp: Side, t: Pt, tp: Side, rank: number): EdgeRoute {
+  const c1 = control(sp, s.x, s.y, t.x, t.y), c2 = control(tp, t.x, t.y, s.x, s.y);
+  const len = Math.hypot(t.x - s.x, t.y - s.y) || 1;
+  const bow = (rank % 2 ? 1 : -1) * 40 * Math.ceil(rank / 2);
+  const dx = (-(t.y - s.y) / len) * bow, dy = ((t.x - s.x) / len) * bow;
+  const d1 = { x: c1.x + dx, y: c1.y + dy }, d2 = { x: c2.x + dx, y: c2.y + dy };
+  const n = 32, points: Pt[] = [];
+  for (let i = 0; i <= n; i++) {
+    const u = i / n, v = 1 - u;
+    points.push({
+      x: v * v * v * s.x + 3 * v * v * u * d1.x + 3 * v * u * u * d2.x + u * u * u * t.x,
+      y: v * v * v * s.y + 3 * v * v * u * d1.y + 3 * v * u * u * d2.y + u * u * u * t.y,
+    });
+  }
+  return { kind: 'bezier', points, path: `M ${s.x},${s.y} C ${d1.x},${d1.y} ${d2.x},${d2.y} ${t.x},${t.y}`, label: points[n / 2] };
+}
+
 /** Decide how to draw one edge. `rects` are all node boxes (absolute); `ends` are the source/target node ids. */
 export function routeEdge(
   s: Pt, sp: Side, t: Pt, tp: Side, rects: Rect[], ends: [string, string], mode: RouteMode,
@@ -246,7 +269,8 @@ export function routeEdge(
   if (ends[0] === ends[1]) return { kind: 'bezier', points: curve };
   const pts = routeOrthogonal(s, sp, t, tp, rects) ?? routeOrthogonal(s, sp, t, tp, others, 10);
   if (!pts) return { kind: 'bezier', points: curve };
-  if (existingRoutes.some(r => corridorsOverlap(pts, r))) return { kind: 'bezier', points: curve };
+  const shared = existingRoutes.filter(r => corridorsOverlap(pts, r)).length;
+  if (shared) return displacedBezier(s, sp, t, tp, shared);
   const L = polylineLength(pts);
   return { kind: 'orthogonal', points: pts, path: roundedPath(pts), label: pointAt(pts, L / 2) };
 }

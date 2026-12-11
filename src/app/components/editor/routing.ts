@@ -1,9 +1,11 @@
 import { createContext } from 'react';
-import { ROUTE_MODES, type Rect, type RouteMode } from '../../utils/routeEdge';
+import { ROUTE_MODES, type Pt, type Rect, type RouteMode } from '../../utils/routeEdge';
 
 // ─── Routing context: node boxes + mode, shared by every edge ────────────────
 
-export const RouteContext = createContext<{ rects: Rect[]; mode: RouteMode }>({ rects: [], mode: 'smart' });
+/** `existing` maps an edge id to the orthogonal routes of the edges drawn before it. */
+export interface RouteCtx { rects: Rect[]; mode: RouteMode; existing: Map<string, Pt[][]> }
+export const RouteContext = createContext<RouteCtx>({ rects: [], mode: 'smart', existing: new Map() });
 export const ROUTE_KEY = 'merman-route';
 export const loadRouteMode = (): RouteMode => {
   try {

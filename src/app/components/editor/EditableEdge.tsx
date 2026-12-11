@@ -15,7 +15,7 @@ export function EditableEdge({
   label, style, markerStart, markerEnd, selected, data,
 }: EdgeProps) {
   const { onEdgeLabelChange, isDark } = useContext(EditorContext);
-  const { rects, mode } = useContext(RouteContext);
+  const { rects, mode, existing } = useContext(RouteContext);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -24,10 +24,10 @@ export function EditableEdge({
   const [bezier, bx, by] = getBezierPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
   const sp = sourcePosition as Side, tp = targetPosition as Side;
   const route = useMemo(
-    () => routeEdge({ x: sourceX, y: sourceY }, sp, { x: targetX, y: targetY }, tp, rects, [source, target], invisible ? 'curved' : mode),
-    [sourceX, sourceY, targetX, targetY, sp, tp, rects, source, target, mode, invisible],
+    () => routeEdge({ x: sourceX, y: sourceY }, sp, { x: targetX, y: targetY }, tp, rects, [source, target], invisible ? 'curved' : mode, existing.get(id)),
+    [sourceX, sourceY, targetX, targetY, sp, tp, rects, source, target, mode, invisible, existing, id],
   );
-  const path = route.kind === 'orthogonal' ? route.path! : bezier;
+  const path = route.path ?? bezier;
   const anchors = useMemo(
     () => reconnectAnchors({ x: sourceX, y: sourceY }, sp, { x: targetX, y: targetY }, tp, route.points, RECONNECT_RADIUS),
     [sourceX, sourceY, targetX, targetY, sp, tp, route],
