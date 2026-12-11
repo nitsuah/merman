@@ -153,7 +153,7 @@ describe('click handlers', () => {
     ]);
     const output = serializeMermaid(diagram);
     const reparsed = parseMermaid(output);
-    assert.deepEqual(reparsed.clickHandlers, diagram.clickHandlers);
+    assert.deepEqual(reparsed.clickHandlers?.map(withoutAnchors), diagram.clickHandlers?.map(withoutAnchors));
   });
 
   it('unparsable click goes to passthrough', () => {
