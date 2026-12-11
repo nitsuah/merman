@@ -26,6 +26,9 @@ interface EntryDeps {
 }
 
 /** Entries for the node, edge or pane context menu that is open. */
+// "Edit Label" opens a label's inline editor by sending it a double-click, found
+// through React Flow's class names and the node markup. Check these selectors
+// when upgrading @xyflow/react or changing the node components.
 export function useContextMenuEntries({
   cm, nodes, edges, diagram, rf, clipboard, setNodes, commit, handleCloneNode, applyClass, applyShape,
   disconnectNode, removeNodes, reverseEdges, setEdgeKind, setEdgeColor, autoRoute, addNodeAt, addSubgraphAt, paste,
