@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useLayoutEffect, useMemo } from 'react';
 import type { Node, Edge } from '@xyflow/react';
 
 import { NODE_H } from '../../utils/diagramToFlow';
@@ -10,7 +10,8 @@ import { getAbsPos, sizeOf } from './geometry';
 /** The edges as rendered (auto handles) and the node boxes edges route around. */
 export function useEdgeRouting(nodes: Node[], edges: Edge[], routeMode: RouteMode) {
   // Remember measured node sizes for the next re-layout from source text.
-  useEffect(() => {
+  // A layout effect, so the sizes are current before any click can read them.
+  useLayoutEffect(() => {
     for (const n of nodes) if (n.measured?.width) measuredSizes.set(n.id, { w: n.measured.width, h: n.measured.height ?? NODE_H });
   }, [nodes]);
 

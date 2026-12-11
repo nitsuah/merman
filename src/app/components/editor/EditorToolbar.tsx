@@ -28,7 +28,6 @@ export function EditorToolbar({
   isDark, panelBg, panelBdr, rf, tool, setTool, snap, setSnap, routeMode, cycleRoute,
   help, setHelp, deleteSelected, selectedNodes, align,
 }: ToolbarProps) {
-  const T = (p: { active?: boolean; onClick: () => void; title: string; children: React.ReactNode; testId?: string }) => <ToolBtn {...p} isDark={isDark} />;
   const toolbarStyle: React.CSSProperties = {
     display: 'flex', alignItems: 'center', gap: 2, background: panelBg, border: `1px solid ${panelBdr}`,
     borderRadius: 8, padding: '4px 6px', boxShadow: isDark ? '0 4px 12px rgba(0,0,0,.5)' : '0 2px 8px rgba(0,0,0,.08)',
@@ -38,34 +37,34 @@ export function EditorToolbar({
   return (
     <>
       <div style={toolbarStyle}>
-        <T active={tool === 'select'} onClick={() => setTool('select')} title="Select / Move"><MousePointer2 size={15} /></T>
-        <T active={tool === 'addNode'} onClick={() => setTool('addNode')} title="Add node: click canvas to place"><Plus size={15} /></T>
-        <T active={tool === 'clone'} onClick={() => setTool('clone')} title="Clone: click a node to copy"><Copy size={15} /></T>
+        <ToolBtn isDark={isDark} active={tool === 'select'} onClick={() => setTool('select')} title="Select / Move"><MousePointer2 size={15} /></ToolBtn>
+        <ToolBtn isDark={isDark} active={tool === 'addNode'} onClick={() => setTool('addNode')} title="Add node: click canvas to place"><Plus size={15} /></ToolBtn>
+        <ToolBtn isDark={isDark} active={tool === 'clone'} onClick={() => setTool('clone')} title="Clone: click a node to copy"><Copy size={15} /></ToolBtn>
         {Sep(isDark)}
-        <T onClick={() => rf.zoomIn({ duration: 200 })} title="Zoom in"><ZoomIn size={15} /></T>
-        <T onClick={() => rf.zoomOut({ duration: 200 })} title="Zoom out"><ZoomOut size={15} /></T>
-        <T onClick={() => rf.fitView({ duration: 300, padding: 0.12 })} title="Fit view (F)"><Maximize2 size={15} /></T>
-        <T active={snap} onClick={() => setSnap(s => !s)} title="Snap to grid (G)" testId="snap-toggle"><Grid3x3 size={15} /></T>
-        <T active={routeMode !== 'curved'} onClick={cycleRoute} title={`${ROUTE_LABEL[routeMode]} (E cycles)`} testId="route-mode">
+        <ToolBtn isDark={isDark} onClick={() => rf.zoomIn({ duration: 200 })} title="Zoom in"><ZoomIn size={15} /></ToolBtn>
+        <ToolBtn isDark={isDark} onClick={() => rf.zoomOut({ duration: 200 })} title="Zoom out"><ZoomOut size={15} /></ToolBtn>
+        <ToolBtn isDark={isDark} onClick={() => rf.fitView({ duration: 300, padding: 0.12 })} title="Fit view (F)"><Maximize2 size={15} /></ToolBtn>
+        <ToolBtn isDark={isDark} active={snap} onClick={() => setSnap(s => !s)} title="Snap to grid (G)" testId="snap-toggle"><Grid3x3 size={15} /></ToolBtn>
+        <ToolBtn isDark={isDark} active={routeMode !== 'curved'} onClick={cycleRoute} title={`${ROUTE_LABEL[routeMode]} (E cycles)`} testId="route-mode">
           {routeMode === 'orthogonal' ? <Route size={15} /> : <Spline size={15} />}
-        </T>
+        </ToolBtn>
         {Sep(isDark)}
-        <T onClick={deleteSelected} title="Delete selected (Del)"><Trash2 size={15} /></T>
-        <T active={help} onClick={() => setHelp(h => !h)} title="Keyboard shortcuts (?)" testId="help-toggle"><HelpCircle size={15} /></T>
+        <ToolBtn isDark={isDark} onClick={deleteSelected} title="Delete selected (Del)"><Trash2 size={15} /></ToolBtn>
+        <ToolBtn isDark={isDark} active={help} onClick={() => setHelp(h => !h)} title="Keyboard shortcuts (?)" testId="help-toggle"><HelpCircle size={15} /></ToolBtn>
       </div>
       {selectedNodes.length >= 2 && (
         <div style={{ ...toolbarStyle, marginTop: 6 }} data-testid="align-bar">
-          <T onClick={() => align('left')} title="Align left"><AlignStartVertical size={15} /></T>
-          <T onClick={() => align('hcenter')} title="Align centers horizontally"><AlignCenterVertical size={15} /></T>
-          <T onClick={() => align('right')} title="Align right"><AlignEndVertical size={15} /></T>
+          <ToolBtn isDark={isDark} onClick={() => align('left')} title="Align left"><AlignStartVertical size={15} /></ToolBtn>
+          <ToolBtn isDark={isDark} onClick={() => align('hcenter')} title="Align centers horizontally"><AlignCenterVertical size={15} /></ToolBtn>
+          <ToolBtn isDark={isDark} onClick={() => align('right')} title="Align right"><AlignEndVertical size={15} /></ToolBtn>
           {Sep(isDark)}
-          <T onClick={() => align('top')} title="Align top"><AlignStartHorizontal size={15} /></T>
-          <T onClick={() => align('vcenter')} title="Align middles vertically"><AlignCenterHorizontal size={15} /></T>
-          <T onClick={() => align('bottom')} title="Align bottom"><AlignEndHorizontal size={15} /></T>
+          <ToolBtn isDark={isDark} onClick={() => align('top')} title="Align top"><AlignStartHorizontal size={15} /></ToolBtn>
+          <ToolBtn isDark={isDark} onClick={() => align('vcenter')} title="Align middles vertically"><AlignCenterHorizontal size={15} /></ToolBtn>
+          <ToolBtn isDark={isDark} onClick={() => align('bottom')} title="Align bottom"><AlignEndHorizontal size={15} /></ToolBtn>
           {selectedNodes.length >= 3 && <>
             {Sep(isDark)}
-            <T onClick={() => align('hdist')} title="Distribute horizontally"><AlignHorizontalSpaceAround size={15} /></T>
-            <T onClick={() => align('vdist')} title="Distribute vertically"><AlignVerticalSpaceAround size={15} /></T>
+            <ToolBtn isDark={isDark} onClick={() => align('hdist')} title="Distribute horizontally"><AlignHorizontalSpaceAround size={15} /></ToolBtn>
+            <ToolBtn isDark={isDark} onClick={() => align('vdist')} title="Distribute vertically"><AlignVerticalSpaceAround size={15} /></ToolBtn>
           </>}
         </div>
       )}
