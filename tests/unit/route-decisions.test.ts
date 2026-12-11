@@ -154,4 +154,40 @@ describe('reconnectAnchors', () => {
     assert.deepEqual(a.source, { x: 12, y: 0 });
     assert.deepEqual(a.target, { x: 88, y: 0 });
   });
+
+  it('8px edge: min radius 8, adjusted true, anchors separated by >= 2*r', () => {
+    const end: Pt = { x: 8, y: 0 };
+    const a = reconnectAnchors(S, 'right', end, 'left', [S, end], 12);
+    assert.equal(a.adjusted, true);
+    assert.equal(a.r, 8);
+    const dist = Math.hypot(a.source.x - a.target.x, a.source.y - a.target.y);
+    assert.ok(dist >= 2 * a.r - 1e-9);
+  });
+
+  it('10px edge: min radius 8, adjusted true, anchors separated by >= 2*r', () => {
+    const end: Pt = { x: 10, y: 0 };
+    const a = reconnectAnchors(S, 'right', end, 'left', [S, end], 12);
+    assert.equal(a.adjusted, true);
+    assert.equal(a.r, 8);
+    const dist = Math.hypot(a.source.x - a.target.x, a.source.y - a.target.y);
+    assert.ok(dist >= 2 * a.r - 1e-9);
+  });
+
+  it('100px edge: no adjustment, radius 12', () => {
+    const end: Pt = { x: 100, y: 0 };
+    const a = reconnectAnchors(S, 'right', end, 'left', [S, end], 12);
+    assert.equal(a.adjusted, false);
+    assert.equal(a.r, 12);
+    assert.deepEqual(a.source, { x: 12, y: 0 });
+    assert.deepEqual(a.target, { x: 88, y: 0 });
+  });
+
+  it('400px edge: no adjustment, radius 12', () => {
+    const end: Pt = { x: 400, y: 0 };
+    const a = reconnectAnchors(S, 'right', end, 'left', [S, end], 12);
+    assert.equal(a.adjusted, false);
+    assert.equal(a.r, 12);
+    assert.deepEqual(a.source, { x: 12, y: 0 });
+    assert.deepEqual(a.target, { x: 388, y: 0 });
+  });
 });

@@ -263,7 +263,7 @@ export function reconnectAnchors(
   const target = { x: t.x + DIR[tp].x * radius, y: t.y + DIR[tp].y * radius };
   if (Math.hypot(source.x - target.x, source.y - target.y) >= 2 * radius + 2) return { source, target, r: radius, adjusted: false };
   const L = polylineLength(points);
-  const r = Math.max(4, Math.min(radius, L / 4 - 0.5));
+  const r = Math.max(8, Math.min(radius, L / 4 - 0.5));
   let a = pointAt(points, r), b = pointAt(points, L - r);
   if (Math.hypot(a.x - b.x, a.y - b.y) < 2 * r) {
     // too short even for that: split them sideways

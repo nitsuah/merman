@@ -8,7 +8,7 @@
     "build": "vite build",
     "build:single": "vite build --mode single --outDir dist-single",
     "render": "node scripts/render.mjs",
-    "test": "tsx test-roundtrip.ts",
+    "test": "tsx test-roundtrip.ts && tsx --test tests/unit/*.test.ts",
     "smoke": "node scripts/render.mjs fixtures/app-map.mmd dist-single/smoke.svg",
     "typecheck": "tsc --noEmit -p .",
     "test:journeys": "playwright test -c playwright.journeys.config.ts",
