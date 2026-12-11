@@ -110,15 +110,19 @@ describe('getStylesForClasses', () => {
   });
 });
 
+// Source anchors are layout bookkeeping; these tests check the parsed values.
+const withoutAnchors = (c: { targetId: string; url: string; tooltip?: string }) =>
+  ({ targetId: c.targetId, url: c.url, tooltip: c.tooltip });
+
 describe('click handlers', () => {
   it('parseMermaid parses click with url only', () => {
     const diagram = parseMermaid('flowchart LR\n A\n click A "http://example.com"');
-    assert.deepEqual(diagram.clickHandlers, [{ targetId: 'A', url: 'http://example.com', tooltip: undefined }]);
+    assert.deepEqual(diagram.clickHandlers?.map(withoutAnchors), [{ targetId: 'A', url: 'http://example.com', tooltip: undefined }]);
   });
 
   it('parseMermaid parses click with url and tooltip', () => {
     const diagram = parseMermaid('flowchart LR\n A\n click A "http://example.com" "Go to example"');
-    assert.deepEqual(diagram.clickHandlers, [{ targetId: 'A', url: 'http://example.com', tooltip: 'Go to example' }]);
+    assert.deepEqual(diagram.clickHandlers?.map(withoutAnchors), [{ targetId: 'A', url: 'http://example.com', tooltip: 'Go to example' }]);
   });
 
   it('serializeMermaid outputs click with url only', () => {
@@ -135,7 +139,7 @@ describe('click handlers', () => {
 
   it('round-trips multiple click handlers', () => {
     const diagram = parseMermaid('flowchart LR\n A --> B\n click A "http://a.com" "A tooltip"\n click B "http://b.com"');
-    assert.deepEqual(diagram.clickHandlers, [
+    assert.deepEqual(diagram.clickHandlers?.map(withoutAnchors), [
       { targetId: 'A', url: 'http://a.com', tooltip: 'A tooltip' },
       { targetId: 'B', url: 'http://b.com', tooltip: undefined },
     ]);
