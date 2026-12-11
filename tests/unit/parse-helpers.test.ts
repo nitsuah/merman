@@ -127,14 +127,22 @@ describe('click handlers', () => {
 
   it('serializeMermaid outputs click with url only', () => {
     const diagram = parseMermaid('flowchart LR\n A\n click A "http://example.com"');
+    assert.ok(diagram.clickHandlers?.length === 1, 'click parsed into clickHandlers');
+    assert.ok(!diagram.passthrough?.some(p => p.text === 'click A "http://example.com"'), 'click not in passthrough');
     const output = serializeMermaid(diagram);
     assert.ok(output.includes('click A "http://example.com"'));
+    const reparsed = parseMermaid(output);
+    assert.deepEqual(reparsed.clickHandlers?.map(withoutAnchors), diagram.clickHandlers?.map(withoutAnchors));
   });
 
   it('serializeMermaid outputs click with url and tooltip', () => {
     const diagram = parseMermaid('flowchart LR\n A\n click A "http://example.com" "Go to example"');
+    assert.ok(diagram.clickHandlers?.length === 1, 'click parsed into clickHandlers');
+    assert.ok(!diagram.passthrough?.some(p => p.text.includes('click A "http://example.com"')), 'click not in passthrough');
     const output = serializeMermaid(diagram);
     assert.ok(output.includes('click A "http://example.com" "Go to example"'));
+    const reparsed = parseMermaid(output);
+    assert.deepEqual(reparsed.clickHandlers?.map(withoutAnchors), diagram.clickHandlers?.map(withoutAnchors));
   });
 
   it('round-trips multiple click handlers', () => {
