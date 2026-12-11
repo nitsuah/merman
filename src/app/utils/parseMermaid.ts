@@ -95,6 +95,10 @@ export interface ClickHandler {
   targetId: string;
   url: string;
   tooltip?: string;
+  /** anchor where this click statement appeared in the source (for re-emission at same position) */
+  sourceAnchor?: string;
+  /** anchor assigned to this click statement itself (for passthrough lines that follow it) */
+  ownAnchor?: string;
 }
 
 export interface ParsedDiagram {
@@ -529,8 +533,9 @@ export function parseMermaid(text: string): ParsedDiagram {
         const tooltip = m[3];
         if (!result.clickHandlers) result.clickHandlers = [];
         const idx = result.clickHandlers.length;
-        result.clickHandlers.push({ targetId, url, tooltip });
-        anchor = `click:${targetId}#${idx}`;
+        const ownAnchor = `click:${targetId}#${idx}`;
+        result.clickHandlers.push({ targetId, url, tooltip, sourceAnchor: anchor, ownAnchor });
+        anchor = ownAnchor;
         continue;
       }
       if (/^(linkStyle|accTitle|accDescr)\b/.test(st)) {

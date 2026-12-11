@@ -79,7 +79,7 @@ const cases: [string, string, (d: ParsedDiagram) => boolean][] = [
   ['semicolons', 'flowchart LR\n A; B; A-->B', d => d.nodes.length === 2 && d.edges.length === 1],
   ['hyphen id', 'flowchart LR\n my-node --> B', d => d.nodes[0]?.id === 'my-node'],
   ['style', 'flowchart LR\n A\n style A fill:#f00', d => d.styles?.[0]?.id === 'A'],
-  ['unknown passthrough', 'flowchart LR\n A --z B\n click A "http://x"', d => d.unknown?.length === 1 && d.passthrough?.length === 2],
+  ['unknown passthrough', 'flowchart LR\n A --z B\n click A "http://x"', d => d.unknown?.length === 1 && d.passthrough?.length === 1 && d.clickHandlers?.[0]?.url === 'http://x'],
   ['--x', 'flowchart LR\n A --x B', d => d.edges[0]?.endHead === 'cross' && d.edges[0].arrowEnd],
   ['--o', 'flowchart LR\n A --o B', d => d.edges[0]?.endHead === 'circle'],
   ['o--o', 'flowchart LR\n A o--o B', d => d.edges[0]?.startHead === 'circle' && d.edges[0].endHead === 'circle'],
@@ -271,7 +271,6 @@ const k2 = parseMermaid(kOut);
 const expected = [
   '%% before nodes|header|',
   '%% after node|node:A|',
-  'click A "http://x" "tip"|node:A|',
   '%% inside, before node|sg:S|S',
   'accTitle: inside after node|node:B|S',
   '%% inside, after edge|edge:B>C#0|S',
@@ -286,6 +285,11 @@ const afterTrip = expected.map(e => e === '%% inside, after edge|edge:B>C#0|S' ?
 check(JSON.stringify(anchors(k2)) === JSON.stringify(afterTrip), `passthrough: anchors after round trip ${JSON.stringify(anchors(k2))}`);
 check(JSON.stringify(anchors(parseMermaid(serializeMermaid(k2)))) === JSON.stringify(afterTrip), 'passthrough: anchors stay put on a second round trip');
 for (const line of expected.map(e => e.split('|')[0])) check(kOut.split('\n').filter(l => l.trim() === line).length === 1, `passthrough: emitted verbatim exactly once: ${line}`);
+check(k2.clickHandlers?.length === 1 && k2.clickHandlers[0].tooltip === 'tip', 'click: parsed and kept over a round trip');
+check(kOut.split('\n').filter(l => l.trim() === 'click A "http://x" "tip"').length === 1, 'click: emitted exactly once');
+const two = parseMermaid('flowchart LR\n A --> B\n click A "http://a"\n click B "http://b"\n');
+check(parseMermaid(serializeMermaid(two)).clickHandlers?.length === 2, 'click: consecutive clicks both survive');
+check(serializeMermaid({ ...two, edges: [] }).includes('click B "http://b"'), 'click: survives deleting the edge it followed');
 const inSub = kOut.slice(kOut.indexOf('subgraph S'), kOut.indexOf('\n    end'));
 check(['%% inside, before node', 'accTitle: inside after node'].every(t => inSub.includes(t)), 'passthrough: node and header lines stay inside the subgraph');
 check(/B --> C\r?\n {4}%% inside, after edge\r?\n/.test(kOut),'passthrough: an edge-anchored line stays right after its edge');
