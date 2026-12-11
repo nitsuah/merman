@@ -53,6 +53,40 @@ describe('routeEdge', () => {
       assert.equal(routeEdge(S, 'right', S, 'left', [BLOCKER], ['a', 'a'], mode).kind, 'bezier', mode);
     }
   });
+
+  it('falls back to bezier when corridor overlaps existing route (horizontal)', () => {
+    const existing = [[{ x: 0, y: 0 }, { x: 400, y: 0 }]];
+    const route = routeEdge(S, 'right', T, 'left', [], ENDS, 'orthogonal', existing);
+    assert.equal(route.kind, 'bezier');
+    assert.ok(route.points && route.points.length > 1);
+  });
+
+  it('keeps orthogonal when no corridor overlap (different y)', () => {
+    const existing = [[{ x: 0, y: 0 }, { x: 0, y: -50 }, { x: 400, y: -50 }, { x: 400, y: 0 }]];
+    const route = routeEdge({ x: 0, y: 100 }, 'right', { x: 400, y: 100 }, 'left', [], ENDS, 'orthogonal', existing);
+    assert.equal(route.kind, 'orthogonal');
+    assert.ok(route.points && route.points.length > 1);
+  });
+
+  it('falls back to bezier when corridor overlaps existing direct route', () => {
+    const existing = [[{ x: 0, y: 0 }, { x: 400, y: 0 }]];
+    const route = routeEdge(S, 'right', T, 'left', [], ENDS, 'orthogonal', existing);
+    assert.equal(route.kind, 'bezier');
+    assert.ok(route.points && route.points.length > 1);
+  });
+
+  it('falls back to bezier when corridor overlaps existing vertical route', () => {
+    const existing = [[{ x: 0, y: 0 }, { x: 0, y: 400 }]];
+    const route = routeEdge({ x: 0, y: 0 }, 'bottom', { x: 0, y: 400 }, 'top', [], ENDS, 'orthogonal', existing);
+    assert.equal(route.kind, 'bezier');
+    assert.ok(route.points && route.points.length > 1);
+  });
+
+  it('keeps orthogonal when no existing routes', () => {
+    const route = routeEdge(S, 'right', T, 'left', [], ENDS, 'orthogonal', []);
+    assert.equal(route.kind, 'orthogonal');
+    assert.ok(route.points && route.points.length > 1);
+  });
 });
 
 describe('routeOrthogonal', () => {

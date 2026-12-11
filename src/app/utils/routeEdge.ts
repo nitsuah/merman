@@ -211,9 +211,32 @@ export interface EdgeRoute {
   label?: Pt;
 }
 
+/** Check if two orthogonal polylines share a corridor (overlapping axis-aligned segments). */
+function corridorsOverlap(a: Pt[], b: Pt[]): boolean {
+  for (let i = 1; i < a.length; i++) {
+    const a1 = a[i - 1], a2 = a[i];
+    const aHoriz = Math.abs(a1.y - a2.y) < 0.5;
+    const aFixed = aHoriz ? a1.y : a1.x;
+    const aMin = aHoriz ? Math.min(a1.x, a2.x) : Math.min(a1.y, a2.y);
+    const aMax = aHoriz ? Math.max(a1.x, a2.x) : Math.max(a1.y, a2.y);
+    for (let j = 1; j < b.length; j++) {
+      const b1 = b[j - 1], b2 = b[j];
+      const bHoriz = Math.abs(b1.y - b2.y) < 0.5;
+      if (aHoriz !== bHoriz) continue;
+      const bFixed = bHoriz ? b1.y : b1.x;
+      if (Math.abs(aFixed - bFixed) > 0.5) continue;
+      const bMin = bHoriz ? Math.min(b1.x, b2.x) : Math.min(b1.y, b2.y);
+      const bMax = bHoriz ? Math.max(b1.x, b2.x) : Math.max(b1.y, b2.y);
+      if (aMax > bMin && bMax > aMin) return true;
+    }
+  }
+  return false;
+}
+
 /** Decide how to draw one edge. `rects` are all node boxes (absolute); `ends` are the source/target node ids. */
 export function routeEdge(
   s: Pt, sp: Side, t: Pt, tp: Side, rects: Rect[], ends: [string, string], mode: RouteMode,
+  existingRoutes: Pt[][] = [],
 ): EdgeRoute {
   const curve = sampleBezier(s, sp, t, tp);
   if (mode === 'curved') return { kind: 'bezier', points: curve };
@@ -223,6 +246,7 @@ export function routeEdge(
   if (ends[0] === ends[1]) return { kind: 'bezier', points: curve };
   const pts = routeOrthogonal(s, sp, t, tp, rects) ?? routeOrthogonal(s, sp, t, tp, others, 10);
   if (!pts) return { kind: 'bezier', points: curve };
+  if (existingRoutes.some(r => corridorsOverlap(pts, r))) return { kind: 'bezier', points: curve };
   const L = polylineLength(pts);
   return { kind: 'orthogonal', points: pts, path: roundedPath(pts), label: pointAt(pts, L / 2) };
 }
