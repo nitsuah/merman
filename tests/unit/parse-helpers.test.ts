@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   SHAPES, edgeKeys, getStylesForClasses, parseClassDefStyles, shapeDelims,
+  parseMermaid,
 } from '../../src/app/utils/parseMermaid';
+import { serializeMermaid } from '../../src/app/utils/serializeMermaid';
 
 describe('shapeDelims and SHAPES', () => {
   it('defaults to rect delimiters', () => {
@@ -105,5 +107,66 @@ describe('getStylesForClasses', () => {
 
   it('returns an empty object with no classes and no inline style', () => {
     assert.deepEqual(getStylesForClasses([], defs), {});
+  });
+});
+
+// Source anchors are layout bookkeeping; these tests check the parsed values.
+const withoutAnchors = (c: { targetId: string; url: string; tooltip?: string }) =>
+  ({ targetId: c.targetId, url: c.url, tooltip: c.tooltip });
+
+describe('click handlers', () => {
+  it('parseMermaid parses click with url only', () => {
+    const diagram = parseMermaid('flowchart LR\n A\n click A "http://example.com"');
+    assert.deepEqual(diagram.clickHandlers?.map(withoutAnchors), [{ targetId: 'A', url: 'http://example.com', tooltip: undefined }]);
+  });
+
+  it('parseMermaid parses click with url and tooltip', () => {
+    const diagram = parseMermaid('flowchart LR\n A\n click A "http://example.com" "Go to example"');
+    assert.deepEqual(diagram.clickHandlers?.map(withoutAnchors), [{ targetId: 'A', url: 'http://example.com', tooltip: 'Go to example' }]);
+  });
+
+  it('serializeMermaid outputs click with url only', () => {
+    const diagram = parseMermaid('flowchart LR\n A\n click A "http://example.com"');
+    assert.ok(diagram.clickHandlers?.length === 1, 'click parsed into clickHandlers');
+    assert.ok(!diagram.passthrough?.some(p => p.text === 'click A "http://example.com"'), 'click not in passthrough');
+    const output = serializeMermaid(diagram);
+    assert.ok(output.includes('click A "http://example.com"'));
+    const reparsed = parseMermaid(output);
+    assert.deepEqual(reparsed.clickHandlers?.map(withoutAnchors), diagram.clickHandlers?.map(withoutAnchors));
+  });
+
+  it('serializeMermaid outputs click with url and tooltip', () => {
+    const diagram = parseMermaid('flowchart LR\n A\n click A "http://example.com" "Go to example"');
+    assert.ok(diagram.clickHandlers?.length === 1, 'click parsed into clickHandlers');
+    assert.ok(!diagram.passthrough?.some(p => p.text.includes('click A "http://example.com"')), 'click not in passthrough');
+    const output = serializeMermaid(diagram);
+    assert.ok(output.includes('click A "http://example.com" "Go to example"'));
+    const reparsed = parseMermaid(output);
+    assert.deepEqual(reparsed.clickHandlers?.map(withoutAnchors), diagram.clickHandlers?.map(withoutAnchors));
+  });
+
+  it('round-trips multiple click handlers', () => {
+    const diagram = parseMermaid('flowchart LR\n A --> B\n click A "http://a.com" "A tooltip"\n click B "http://b.com"');
+    assert.deepEqual(diagram.clickHandlers?.map(withoutAnchors), [
+      { targetId: 'A', url: 'http://a.com', tooltip: 'A tooltip' },
+      { targetId: 'B', url: 'http://b.com', tooltip: undefined },
+    ]);
+    const output = serializeMermaid(diagram);
+    const reparsed = parseMermaid(output);
+    assert.deepEqual(reparsed.clickHandlers?.map(withoutAnchors), diagram.clickHandlers?.map(withoutAnchors));
+  });
+
+  it('unparsable click goes to passthrough', () => {
+    const diagram = parseMermaid('flowchart LR\n A\n click A myCallback');
+    assert.deepEqual(diagram.clickHandlers, undefined);
+    assert.ok(diagram.passthrough?.some(p => p.text === 'click A myCallback'));
+  });
+
+  it('click after subgraph serializes after subgraph end', () => {
+    const diagram = parseMermaid('flowchart LR\n subgraph G\n   A\n end\n click A "http://x"');
+    const output = serializeMermaid(diagram);
+    const clickLine = output.split('\n').find(l => l.trim().startsWith('click'));
+    assert.ok(clickLine, 'click line missing');
+    assert.ok(output.indexOf('end') < output.indexOf(clickLine!.trim()));
   });
 });

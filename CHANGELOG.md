@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- `click` lines with a URL are parsed into structured click handlers and keep their place in the file (#73).
+
 - Deps: `@xyflow/react` 13. The visual editor uses the v13 node changeset API and `forceColorMode` (#64, #66).
 - CI: centralize PR and weekly full-history Semgrep/Gitleaks scans through the pinned shared security workflow.
 
