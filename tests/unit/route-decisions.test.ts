@@ -53,6 +53,51 @@ describe('routeEdge', () => {
       assert.equal(routeEdge(S, 'right', S, 'left', [BLOCKER], ['a', 'a'], mode).kind, 'bezier', mode);
     }
   });
+
+  const maxOffset = (pts: Pt[], axis: 'x' | 'y') => Math.max(...pts.map(p => Math.abs(p[axis])));
+
+  it('bows a displaced bezier off an overlapping horizontal route (points match path)', () => {
+    const existing = [[{ x: 0, y: 0 }, { x: 400, y: 0 }]];
+    const route = routeEdge(S, 'right', T, 'left', [], ENDS, 'orthogonal', existing);
+    assert.equal(route.kind, 'bezier');
+    assert.ok(maxOffset(route.points, 'y') > 20, 'curve leaves the straight line');
+    assert.deepEqual(route.points[0], S);
+    assert.deepEqual(route.points[route.points.length - 1], T);
+    assert.match(route.path ?? '', /^M 0,0 C .* 400,0$/);
+    assert.ok(route.label && Math.abs(route.label.y) > 20, 'label rides the displaced curve');
+  });
+
+  it('bows a displaced bezier off an overlapping vertical route', () => {
+    const existing = [[{ x: 0, y: 0 }, { x: 0, y: 400 }]];
+    const route = routeEdge({ x: 0, y: 0 }, 'bottom', { x: 0, y: 400 }, 'top', [], ENDS, 'orthogonal', existing);
+    assert.equal(route.kind, 'bezier');
+    assert.ok(maxOffset(route.points, 'x') > 20);
+  });
+
+  it('puts a third parallel edge on its own track', () => {
+    const direct = [{ x: 0, y: 0 }, { x: 400, y: 0 }];
+    const one = routeEdge(S, 'right', T, 'left', [], ENDS, 'orthogonal', [direct]);
+    const two = routeEdge(S, 'right', T, 'left', [], ENDS, 'orthogonal', [direct, direct]);
+    assert.notDeepEqual(one.points, two.points);
+  });
+
+  it('keeps orthogonal when no corridor overlap (different y)', () => {
+    const existing = [[{ x: 0, y: 0 }, { x: 0, y: -50 }, { x: 400, y: -50 }, { x: 400, y: 0 }]];
+    const route = routeEdge({ x: 0, y: 100 }, 'right', { x: 400, y: 100 }, 'left', [], ENDS, 'orthogonal', existing);
+    assert.equal(route.kind, 'orthogonal');
+  });
+
+  it('keeps orthogonal when an existing U-shaped route only shares endpoints', () => {
+    const existing = [[{ x: 0, y: 0 }, { x: 0, y: -50 }, { x: 400, y: -50 }, { x: 400, y: 0 }]];
+    const route = routeEdge(S, 'right', T, 'left', [], ENDS, 'orthogonal', existing);
+    assert.equal(route.kind, 'orthogonal');
+  });
+
+  it('keeps orthogonal when no existing routes', () => {
+    const route = routeEdge(S, 'right', T, 'left', [], ENDS, 'orthogonal', []);
+    assert.equal(route.kind, 'orthogonal');
+    assert.ok(route.points.length > 1);
+  });
 });
 
 describe('routeOrthogonal', () => {

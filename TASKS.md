@@ -12,7 +12,7 @@
   - Priority: P3
 - [ ] Publish a hosted build (`netlify.toml` is ready; no site is created yet).
   - Priority: P3
-- [ ] Stop routed edges from sharing the same corridor when they would overlap.
+- [x] Stop routed edges from sharing the same corridor when they would overlap (#79, #80).
   - Priority: P3
 - [ ] Make reconnect grips on very short edges large enough to grab easily (they no longer overlap, but they are still small).
   - Priority: P3

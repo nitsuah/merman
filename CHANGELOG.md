@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Editor: orthogonal edges that would share a corridor with an earlier edge are drawn as a bowed curve on their own track, so parallel edges between the same nodes stay distinguishable (#79, #80).
+
 - Refactor: split `VisualEditor.tsx` into components and hooks under `src/app/components/editor/`; no behaviour change.
 - `click` lines with a URL are parsed into structured click handlers and keep their place in the file (#73).
 - Deps: `@xyflow/react` 13. The visual editor uses the v13 node changeset API and `forceColorMode` (#64, #66).
