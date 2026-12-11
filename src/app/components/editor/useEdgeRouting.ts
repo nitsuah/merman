@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import type { Node, Edge } from '@xyflow/react';
 
 import { NODE_H } from '../../utils/diagramToFlow';
@@ -9,10 +9,14 @@ import { getAbsPos, sizeOf } from './geometry';
 
 /** The edges as rendered (auto handles) and the node boxes edges route around. */
 export function useEdgeRouting(nodes: Node[], edges: Edge[], routeMode: RouteMode) {
+  // Remember measured node sizes for the next re-layout from source text.
+  useEffect(() => {
+    for (const n of nodes) if (n.measured?.width) measuredSizes.set(n.id, { w: n.measured.width, h: n.measured.height ?? NODE_H });
+  }, [nodes]);
+
   // ── Auto handles: pick the facing sides for edges without manual handles ──
   const renderEdges = useMemo(() => {
     const byId = new Map(nodes.map(n => [n.id, n]));
-    for (const n of nodes) if (n.measured?.width) measuredSizes.set(n.id, { w: n.measured.width, h: n.measured.height ?? NODE_H });
     return edges.map(e => {
       if ((e.data as EdgeData)?.manualHandles && e.sourceHandle && e.targetHandle) return e;
       const s = byId.get(e.source), t = byId.get(e.target);
