@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Refactor: the Mermaid line scanner (shape table, node, group and link readers) now lives in `mermaidScanner.ts`; `parseMermaid.ts` is down to about 335 lines (#83, #85).
+
 - Refactor: split `parseMermaid.ts` into `mermaidTypes.ts` (types) and `mermaidScanner.ts` (line scanner); no behaviour change (#83, #84, #85).
 
 - Editor: orthogonal edges that would share a corridor with an earlier edge are drawn as a bowed curve on their own track, so parallel edges between the same nodes stay distinguishable (#79, #80).
