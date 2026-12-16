@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Refactor: split `parseMermaid.ts` into `mermaidTypes.ts` (types) and `mermaidScanner.ts` (line scanner); no behaviour change (#83, #84, #85).
+
 - Editor: orthogonal edges that would share a corridor with an earlier edge are drawn as a bowed curve on their own track, so parallel edges between the same nodes stay distinguishable (#79, #80).
 
 - Refactor: split `VisualEditor.tsx` into components and hooks under `src/app/components/editor/`; no behaviour change.
