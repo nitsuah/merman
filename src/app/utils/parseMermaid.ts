@@ -4,11 +4,8 @@
 
 import type {
   ClassDef,
-  NodeShape,
   FlowNode,
   FlowSubgraph,
-  LineStyle,
-  HeadKind,
   FlowEdge,
   PassLine,
   ParsedDiagram,
