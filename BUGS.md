@@ -1,5 +1,5 @@
 # Bugs
 
-> Generated from open `bot:journey` / `bot:review` issues in [nitsuah/merman](https://github.com/nitsuah/merman/issues). Don’t edit this file by hand: fix or close the issue. Updated 2026-12-22 by [the nightly journey run](https://github.com/nitsuah/merman/actions/runs/51002815445).
+> Generated from open `bot:journey` / `bot:review` issues in [nitsuah/merman](https://github.com/nitsuah/merman/issues). Don’t edit this file by hand: fix or close the issue. Updated 2026-12-23 by [the nightly journey run](https://github.com/nitsuah/merman/actions/runs/51278661567).
 
 No open bot issues. 🎉
