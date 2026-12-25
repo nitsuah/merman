@@ -10,6 +10,6 @@ Nightly "AI user" journeys for the editor. Contract: [nitsuah/.github journeys/S
 Run what CI runs, in the pinned image (keep `@playwright/test` in step with the tag):
 
 ```sh
-docker run --rm -v "$PWD:/w" -w /w -e CI=true mcr.microsoft.com/playwright:v1.65.1-jammy \
+docker run --rm -v "$PWD:/w" -w /w -e CI=true mcr.microsoft.com/playwright:v1.66.0-jammy \
   sh -c "npm ci && npm run test:journeys"
 ```
