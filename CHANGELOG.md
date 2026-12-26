@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+- Tests: `npm test` now fails when a `describe` block throws while loading (Node 22 reported it but exited 0), and also runs the test files directly under `tests/`.
+- Removed an unused helper for opening `click` line URLs, and its test. Nothing called it; `click` lines are parsed and saved as before.
+
 - Refactor: the Mermaid line scanner (shape table, node, group and link readers) now lives in `mermaidScanner.ts`; `parseMermaid.ts` is down to about 335 lines (#83, #85).
 
 - Refactor: split `parseMermaid.ts` into `mermaidTypes.ts` (types) and `mermaidScanner.ts` (line scanner); no behaviour change (#83, #84, #85).
